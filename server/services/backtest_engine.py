@@ -221,7 +221,7 @@ def _run_real_backtest_impl(
     candles_file = data_manager.get_market_dataset_path(canon_sym, timeframe, check_legacy=True)
 
     days_req = int(days) if (days and days > 0) else 30
-    needed_count = bars_for_days(timeframe, days_req, buffer=1.15, min_bars=500, max_bars=15000)
+    needed_count = bars_for_days(timeframe, days_req)
 
     period_str = f"{max(days_req, 30)}d"
     df_dynamic = None

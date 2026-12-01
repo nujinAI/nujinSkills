@@ -70,22 +70,27 @@ metadata:
 
 **NEVER read `core/*.py`, `tools/*.py`, `server/`, `tests/`, or raw `data/*.json` files (`audit_report.json`, `latest_edge_scan.json`) during strategy work**—reading engine source blows up context and degrades reasoning focus. Use [`references/api_cheatsheet.md`](references/api_cheatsheet.md) (~80 lines), `<tool> --help`, or a 1-line `python -c "import inspect..."` lookup instead:
 
-1. **Research Market Microstructure (Strictly In-Sample):**
+1. **Sync Multi-Year Market History (Optional Deep Backfill Before Research):**
+   ```bash
+   python tools/sync_market_data.py --list-sources
+   python tools/sync_market_data.py --symbol <SYMBOL> --tf <TF> --days <DAYS> --source auto [--resample-all]
+   ```
+2. **Research Market Microstructure (Strictly In-Sample):**
    ```bash
    python tools/validate_hypothesis.py --profile --symbol <SYMBOL> --tf <TF> --days <DAYS>
    # Optional unbiased ML basis radar:
    python tools/scan_edge.py --symbol <SYMBOL> --tf <TF> --days <DAYS> --style <auto|scalp|day|swing|invest>
    ```
-2. **Author Strategy** in `strategies/<Name>.py` (or synthesize from scan via `python tools/build_strategy.py --name <Name> --from-scan-rank 1`).
-3. **Pre-Validate Strictly In-Sample (Zero-Lookahead + Sub-Era + 4-Layer Telemetry):**
+3. **Author Strategy** in `strategies/<Name>.py` (or synthesize from scan via `python tools/build_strategy.py --name <Name> --from-scan-rank 1`).
+4. **Pre-Validate Strictly In-Sample (Zero-Lookahead + Sub-Era + 4-Layer Telemetry):**
    ```bash
    python tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>
    ```
-4. **Audit Across All 8 Cynic Gates & Unseen Blind OOS (SSOT):**
+5. **Audit Across All 8 Cynic Gates & Unseen Blind OOS (SSOT):**
    ```bash
    python tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>
    ```
-5. **If Rejected — Diagnose & Loop Autonomously (Zero Brute-Forcing):**
+6. **If Rejected — Diagnose & Loop Autonomously (Zero Brute-Forcing):**
    ```bash
    python tools/autopsy_strategy.py --audit-json data/audit_report.json
    ```

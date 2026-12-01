@@ -24,7 +24,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from core.data import fetch_ohlcv, resolve_market_symbol
+from core.data import bars_for_days, fetch_ohlcv, resolve_market_symbol
 from core.hypothesis_validator import (
     profile_market_microstructure,
     validate_strategy_in_sample,
@@ -32,16 +32,8 @@ from core.hypothesis_validator import (
 
 
 def _bars_for_days(tf: str, days: int) -> int:
-    tf_clean = tf.strip().lower()
-    if tf_clean.endswith("m"):
-        mins = max(1, int(tf_clean[:-1] or 15))
-        bars_per_day = 1440 // mins
-    elif tf_clean.endswith("h"):
-        hrs = max(1, int(tf_clean[:-1] or 1))
-        bars_per_day = 24 // hrs
-    else:
-        bars_per_day = 1
-    return max(800, min(6000, int(days * bars_per_day * 1.15)))
+    """Delegates to core.data.bars_for_days (SSOT)."""
+    return bars_for_days(tf, days)
 
 
 def _fetch_is_slice(symbol: str, tf: str, days: int):

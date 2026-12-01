@@ -44,7 +44,7 @@ def parse_args():
 
 def _bars_for_days(tf: str, days: int) -> int:
     """Delegates to core.data.bars_for_days (SSOT matching backtest_engine.py)."""
-    return bars_for_days(tf, days, buffer=1.15, min_bars=500, max_bars=15000)
+    return bars_for_days(tf, days)
 
 
 def main():

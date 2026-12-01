@@ -3,7 +3,7 @@ import json
 import time
 import logging
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
 
 import pandas as pd
@@ -13,6 +13,7 @@ logger = logging.getLogger("DataManager")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MARKET_DIR = os.path.join(_ROOT, "data", "market")
 CATALOG_PATH = os.path.join(MARKET_DIR, "catalog.json")
+TV_MAX_BARS = 5000
 
 # Institutional TradingView WebSocket Client
 try:
@@ -154,6 +155,10 @@ def get_market_dataset_path(symbol: str, timeframe: str = "15m", check_legacy: b
     os.makedirs(MARKET_DIR, exist_ok=True)
     canon_path = os.path.join(MARKET_DIR, f"{slug}_{tf}.csv")
     if os.path.exists(canon_path) or not check_legacy:
+        return canon_path
+
+    default_market_dir = os.path.abspath(os.path.join(_ROOT, "data", "market"))
+    if os.path.abspath(MARKET_DIR) != default_market_dir:
         return canon_path
 
     # Check legacy paths in data/ for seamless backward compatibility
@@ -349,10 +354,10 @@ def bars_for_days(
     days: int,
     buffer: float = 1.15,
     min_bars: int = 500,
-    max_bars: int = 15000,
+    max_bars: int = 250000,
 ) -> int:
     """
-    Single Source of Truth bar-count calculator shared by scan_edge.py and backtest_engine.py.
+    Single Source of Truth bar-count calculator shared by scan_edge.py, validate_hypothesis.py, and backtest_engine.py.
     Dynamically derives bar depth from `_timeframe_to_seconds` for ANY timeframe (30m, 2h, 4h, 1d, etc.).
     """
     tf_sec = max(60, _timeframe_to_seconds(timeframe))
@@ -449,12 +454,55 @@ def fetch_candles_via_tv(symbol: str, timeframe: str = "1m", count: int = 2000) 
         return []
 
 
+CANONICAL_OHLCV_COLUMNS = ["time", "timestamp", "open", "high", "low", "close", "volume"]
+
+
+def _normalize_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalizes an OHLCV DataFrame to the canonical schema sorted ascending by epoch seconds."""
+    if df is None or df.empty:
+        return pd.DataFrame(columns=CANONICAL_OHLCV_COLUMNS)
+
+    out = df.copy()
+    if "timestamp" not in out.columns:
+        if "time" in out.columns:
+            out["timestamp"] = out["time"]
+        elif isinstance(out.index, pd.DatetimeIndex):
+            idx = out.index.tz_convert("UTC") if out.index.tz is not None else out.index.tz_localize("UTC")
+            out["timestamp"] = idx.as_unit("s").asi8
+        else:
+            raise ValueError("OHLCV DataFrame missing 'timestamp' or 'time' column.")
+
+    if "time" not in out.columns:
+        out["time"] = out["timestamp"]
+
+    if "volume" not in out.columns:
+        out["volume"] = 0.0
+
+    out = out.dropna(subset=["timestamp", "open", "high", "low", "close"]).copy()
+    if out.empty:
+        return pd.DataFrame(columns=CANONICAL_OHLCV_COLUMNS)
+
+    out["timestamp"] = pd.to_numeric(out["timestamp"], errors="coerce")
+    out = out.dropna(subset=["timestamp"]).copy()
+    out["timestamp"] = out["timestamp"].astype(np.int64)
+    out["time"] = out["timestamp"]
+    for col in ("open", "high", "low", "close", "volume"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0.0 if col == "volume" else np.nan)
+    out = out.dropna(subset=["open", "high", "low", "close"]).copy()
+    out = out[out["timestamp"] > 0]
+    out = out.drop_duplicates(subset=["timestamp"], keep="last").sort_values("timestamp")
+    return out[CANONICAL_OHLCV_COLUMNS].reset_index(drop=True)
+
+
 def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, legacy_path: Optional[str] = None, source: str = "live") -> None:
     """Persists OHLCV DataFrame atomically under a per-dataset file lock and updates catalog."""
     slug = canonical_market_slug(symbol)
     tf = (timeframe or "15m").lower().strip()
     canon_path = get_market_dataset_path(symbol, timeframe, check_legacy=False)
     os.makedirs(os.path.dirname(canon_path), exist_ok=True)
+    df = _normalize_ohlcv_df(df)
+    if df.empty:
+        return
 
     with _market_lock(f".{slug}_{tf}.lock"):
         # Protect deep historical datasets from being truncated by short live slices:
@@ -462,10 +510,9 @@ def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, le
             try:
                 df_existing = pd.read_csv(canon_path)
                 if not df_existing.empty:
-                    df_merged = pd.concat([df_existing, df], ignore_index=True)
-                    df_merged.drop_duplicates(subset=["timestamp"], keep="last", inplace=True)
-                    df_merged.sort_values(by="timestamp", inplace=True)
-                    df = df_merged
+                    df_existing = _normalize_ohlcv_df(df_existing)
+                    if not df_existing.empty:
+                        df = _normalize_ohlcv_df(pd.concat([df_existing, df], ignore_index=True))
             except Exception:
                 pass
 
@@ -481,9 +528,7 @@ def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, le
                     try:
                         df_leg_existing = pd.read_csv(legacy_path)
                         if not df_leg_existing.empty:
-                            df_leg_merged = pd.concat([df_leg_existing, df], ignore_index=True).drop_duplicates(subset=["timestamp"], keep="last")
-                            df_leg_merged.sort_values(by="timestamp", inplace=True)
-                            df_leg = df_leg_merged
+                            df_leg = _normalize_ohlcv_df(pd.concat([_normalize_ohlcv_df(df_leg_existing), df], ignore_index=True))
                     except Exception:
                         pass
                 tmp_leg = f"{legacy_path}.{os.getpid()}.tmp"
@@ -537,9 +582,23 @@ def sync_30d_candles(symbol: str = "BTC/USDT", output_path: str = "", timeframe:
     return output_path
 
 
+def _read_cached_ohlcv(csv_path: str, eff_count: int, as_dataframe: bool) -> Any:
+    """Loads cached OHLCV CSV, trims to `eff_count` bars, and formats as UTC-indexed DataFrame or records."""
+    df_disk = pd.read_csv(csv_path)
+    df_disk = _normalize_ohlcv_df(df_disk)
+    if df_disk.empty:
+        return pd.DataFrame() if as_dataframe else []
+    df_disk = df_disk.tail(eff_count).copy()
+    if as_dataframe:
+        df_disk.index = pd.to_datetime(df_disk["timestamp"], unit="s", utc=True)
+        df_disk.index.name = "dt"
+        return df_disk
+    return df_disk.to_dict(orient="records")
+
+
 def fetch_ohlcv(symbol: str, timeframe: str = "15m", count: int = 1500, period: Optional[str] = None, use_cache: bool = True):
-    """Unified SSOT candle fetcher with dynamic period, timeframe, and disk-cache support."""
-    _timeframe_to_seconds(timeframe)
+    """Unified SSOT candle fetcher with dynamic period, timeframe, and deep disk-cache support."""
+    tf_sec = _timeframe_to_seconds(timeframe)
     resolved = resolve_market_symbol(symbol)
     eff_count = int(count) if count else 1500
     period_days = parse_period_to_days(period)
@@ -547,9 +606,21 @@ def fetch_ohlcv(symbol: str, timeframe: str = "15m", count: int = 1500, period: 
         period_bars = bars_for_days(timeframe, period_days)
         eff_count = max(eff_count, period_bars)
 
-    candles = fetch_candles_via_tv(resolved, timeframe, count=eff_count)
+    csv_path = get_market_dataset_path(resolved, timeframe, check_legacy=True)
+    if use_cache and os.path.exists(csv_path):
+        try:
+            df_cached = _read_cached_ohlcv(csv_path, eff_count, as_dataframe=True)
+            if not df_cached.empty and len(df_cached) >= eff_count:
+                last_ts = int(df_cached["timestamp"].iloc[-1])
+                if (time.time() - last_ts) < tf_sec:
+                    return df_cached
+        except Exception as e_pre:
+            logger.debug(f"[DataManager] Cache pre-check note for '{csv_path}': {e_pre}")
+
+    tv_count = min(eff_count, TV_MAX_BARS)
+    candles = fetch_candles_via_tv(resolved, timeframe, count=tv_count)
     if not candles and (resolved.startswith("BINANCE:") or resolved.endswith(("USDT", "USDC", "BUSD"))):
-        candles = _fetch_binance_rest_klines(resolved, timeframe, eff_count)
+        candles = _fetch_binance_rest_klines(resolved, timeframe, tv_count)
 
     if candles:
         try:
@@ -561,36 +632,310 @@ def fetch_ohlcv(symbol: str, timeframe: str = "15m", count: int = 1500, period: 
         except Exception as e_save:
             logger.warning(f"[DataManager] Failed persisting live candles for '{resolved}' ({timeframe}): {e_save}")
 
-    if not candles:
-        # Check canonical local cache before giving up
-        csv_path = get_market_dataset_path(resolved, timeframe, check_legacy=True)
-        if os.path.exists(csv_path):
-            try:
-                df_disk = pd.read_csv(csv_path)
-                if not df_disk.empty:
-                    df_disk = df_disk.tail(eff_count).copy()
-                    ts_col = "timestamp" if "timestamp" in df_disk.columns else ("time" if "time" in df_disk.columns else None)
-                    if ts_col and use_cache:
-                        df_disk.index = pd.to_datetime(df_disk[ts_col], unit="s", utc=True)
-                        df_disk.index.name = "dt"
-                    return df_disk if use_cache else df_disk.to_dict(orient="records")
-            except Exception as e_disk:
-                logger.warning(f"[DataManager] Error reading local cache '{csv_path}': {e_disk}")
-        if not HAS_TV_WS:
-            logger.error(
-                f"[DataManager] Cannot fetch '{resolved}' ({timeframe}): `tradingview_websocket` is not installed "
-                "and no local cache exists. Install `tradingview_websocket` (`pip install -r requirements.txt`)."
-            )
+    # When use_cache=True, prefer the merged canonical disk cache so deep history is preserved
+    # rather than truncated to TradingView's live window.
+    if use_cache and os.path.exists(csv_path):
+        try:
+            df_merged = _read_cached_ohlcv(csv_path, eff_count, as_dataframe=True)
+            if not df_merged.empty:
+                return df_merged
+        except Exception as e_disk:
+            logger.warning(f"[DataManager] Error reading local cache '{csv_path}': {e_disk}")
+
+    if not candles and os.path.exists(csv_path):
+        try:
+            cached = _read_cached_ohlcv(csv_path, eff_count, as_dataframe=use_cache)
+            if len(cached) > 0:
+                return cached
+        except Exception as e_disk:
+            logger.warning(f"[DataManager] Error reading local cache '{csv_path}': {e_disk}")
+
+    if not candles and not HAS_TV_WS:
+        logger.error(
+            f"[DataManager] Cannot fetch '{resolved}' ({timeframe}): `tradingview_websocket` is not installed "
+            "and no local cache exists. Install `tradingview_websocket` (`pip install -r requirements.txt`)."
+        )
 
     if candles and use_cache:
         try:
-            df = pd.DataFrame(candles)
+            df = _normalize_ohlcv_df(pd.DataFrame(candles))
             if not df.empty:
-                ts_col = "timestamp" if "timestamp" in df.columns else ("time" if "time" in df.columns else None)
-                if ts_col:
-                    df.index = pd.to_datetime(df[ts_col], unit="s", utc=True)
-                    df.index.name = "dt"
+                df.index = pd.to_datetime(df["timestamp"], unit="s", utc=True)
+                df.index.name = "dt"
                 return df
         except Exception as e_df:
             logger.warning(f"[DataManager] Failed building OHLCV DataFrame for '{resolved}': {e_df}")
     return candles
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Universal Historical Feed Registry & Backfill Engine (Plugin-Extensible)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class HistoricalFeedAdapter:
+    """
+    Base interface for historical market data feed adapters.
+    Plugins register additional multi-year / tick-level adapters into
+    HISTORICAL_FEED_REGISTRY without coupling open-source core to any vendor.
+    """
+
+    name: str = "base"
+    priority: int = 50
+    description: str = ""
+    supports_ticks: bool = False
+
+    def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+        return False
+
+    def fetch(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_dt: datetime,
+        end_dt: datetime,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        raise NotImplementedError
+
+
+HISTORICAL_FEED_REGISTRY: Dict[str, HistoricalFeedAdapter] = {}
+_PLUGIN_FEEDS_LOADED: bool = False
+
+
+def _ensure_plugin_feeds_loaded() -> None:
+    global _PLUGIN_FEEDS_LOADED
+    if _PLUGIN_FEEDS_LOADED:
+        return
+    _PLUGIN_FEEDS_LOADED = True
+    try:
+        from server.plugin_loader import plugin_manager
+        plugin_manager.load_plugin_modules()
+    except Exception as exc:
+        logger.debug(f"[DataManager] Plugin feed discovery skipped: {exc}")
+
+
+def register_historical_feed(name: str, adapter: HistoricalFeedAdapter) -> None:
+    """Registers a historical data feed adapter by lowercase source name."""
+    key = (name or getattr(adapter, "name", "")).strip().lower()
+    if not key:
+        raise ValueError("Historical feed name cannot be empty.")
+    HISTORICAL_FEED_REGISTRY[key] = adapter
+
+
+def get_historical_feed(name: str, load_plugins: bool = True) -> Optional[HistoricalFeedAdapter]:
+    if load_plugins:
+        _ensure_plugin_feeds_loaded()
+    return HISTORICAL_FEED_REGISTRY.get((name or "").strip().lower())
+
+
+def list_historical_feeds(load_plugins: bool = True) -> List[Dict[str, Any]]:
+    """Lists all registered historical feeds sorted by descending priority."""
+    if load_plugins:
+        _ensure_plugin_feeds_loaded()
+    items = [
+        {
+            "name": name,
+            "priority": int(getattr(adapter, "priority", 0)),
+            "description": str(getattr(adapter, "description", "")),
+            "supports_ticks": bool(getattr(adapter, "supports_ticks", False)),
+        }
+        for name, adapter in HISTORICAL_FEED_REGISTRY.items()
+    ]
+    items.sort(key=lambda item: (-item["priority"], item["name"]))
+    return items
+
+
+def resolve_historical_feed(
+    symbol: str,
+    timeframe: str = "15m",
+    source: str = "auto",
+    load_plugins: bool = True,
+) -> HistoricalFeedAdapter:
+    """Resolves either an explicit historical feed source or the highest-priority matching adapter."""
+    if load_plugins:
+        _ensure_plugin_feeds_loaded()
+
+    resolved = resolve_market_symbol(symbol)
+    src = (source or "auto").strip().lower()
+    if src != "auto":
+        adapter = HISTORICAL_FEED_REGISTRY.get(src)
+        if adapter is None:
+            available = ", ".join(sorted(HISTORICAL_FEED_REGISTRY.keys())) or "none"
+            raise ValueError(f"Unknown historical feed '{source}'. Available sources: {available}")
+        return adapter
+
+    candidates = [
+        adapter
+        for adapter in HISTORICAL_FEED_REGISTRY.values()
+        if adapter.supports(resolved, timeframe)
+    ]
+    if not candidates:
+        raise ValueError(f"No registered historical feed supports '{resolved}' ({timeframe}).")
+    candidates.sort(key=lambda a: (-int(getattr(a, "priority", 0)), str(getattr(a, "name", ""))))
+    return candidates[0]
+
+
+class TradingViewHistoricalFeed(HistoricalFeedAdapter):
+    """Default open-source historical feed backed by TradingView WebSocket."""
+
+    name = "tradingview"
+    priority = 10
+    description = "Default TradingView WebSocket feed (recent window up to ~5,000 bars)."
+    supports_ticks = False
+
+    def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+        return True
+
+    def fetch(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_dt: datetime,
+        end_dt: datetime,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        resolved = resolve_market_symbol(symbol)
+        days = max(1, int(np.ceil((end_dt - start_dt).total_seconds() / 86400.0)))
+        count = min(bars_for_days(timeframe, days), TV_MAX_BARS)
+        candles = fetch_candles_via_tv(resolved, timeframe, count=count)
+        if not candles and (resolved.startswith("BINANCE:") or resolved.endswith(("USDT", "USDC", "BUSD"))):
+            candles = _fetch_binance_rest_klines(resolved, timeframe, count)
+        if not candles:
+            raise RuntimeError(
+                f"TradingView feed returned no bars for '{resolved}' ({timeframe})."
+            )
+        return _normalize_ohlcv_df(pd.DataFrame(candles))
+
+
+register_historical_feed("tradingview", TradingViewHistoricalFeed())
+
+
+def _resample_ohlcv_df(df_base: pd.DataFrame, target_timeframe: str) -> pd.DataFrame:
+    """Vectorized epoch-modulo OHLCV resampling preserving full float precision."""
+    df = _normalize_ohlcv_df(df_base)
+    if df.empty:
+        return df
+
+    step_sec = _timeframe_to_seconds(target_timeframe)
+    if step_sec <= 60:
+        return df
+
+    buckets = (df["timestamp"].to_numpy(dtype=np.int64) // step_sec) * step_sec
+    work = df.assign(_bucket=buckets)
+    grouped = work.groupby("_bucket", sort=True)
+    res = pd.DataFrame(
+        {
+            "open": grouped["open"].first(),
+            "high": grouped["high"].max(),
+            "low": grouped["low"].min(),
+            "close": grouped["close"].last(),
+            "volume": grouped["volume"].sum(),
+        }
+    )
+    res.insert(0, "timestamp", res.index.astype(np.int64))
+    res.insert(0, "time", res["timestamp"])
+    return res.reset_index(drop=True)
+
+
+def sync_historical_data(
+    symbol: str,
+    timeframe: str = "15m",
+    days: int = 365,
+    source: str = "auto",
+    resample_all: bool = False,
+    stitch_live_tail: bool = True,
+    incremental: bool = True,
+    target_tfs: Optional[List[str]] = None,
+    **adapter_kwargs: Any,
+) -> Dict[str, Any]:
+    """
+    SSOT historical backfill & cache synchronization across any registered feed adapter.
+    Persists canonical OHLCV CSVs in `data/market/` and updates `catalog.json`.
+    """
+    resolved = resolve_market_symbol(symbol)
+    slug = canonical_market_slug(resolved)
+    req_tf = (timeframe or "15m").lower().strip()
+    _timeframe_to_seconds(req_tf)
+
+    base_tf = "1m" if resample_all else req_tf
+    tfs_to_write = (
+        [t.lower().strip() for t in target_tfs]
+        if target_tfs
+        else (["1m", "5m", "15m", "30m", "1h", "4h", "1d"] if resample_all else [base_tf])
+    )
+    for tf_item in tfs_to_write:
+        _timeframe_to_seconds(tf_item)
+
+    adapter = resolve_historical_feed(resolved, base_tf, source=source)
+
+    end_dt = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(days=max(1, int(days)))
+    fetch_start_dt = start_dt
+
+    base_csv = get_market_dataset_path(resolved, base_tf, check_legacy=False)
+    if incremental and os.path.exists(base_csv):
+        try:
+            df_existing = _normalize_ohlcv_df(pd.read_csv(base_csv))
+            if not df_existing.empty:
+                first_existing = datetime.fromtimestamp(int(df_existing["timestamp"].iloc[0]), tz=timezone.utc)
+                last_existing = datetime.fromtimestamp(int(df_existing["timestamp"].iloc[-1]), tz=timezone.utc)
+                if first_existing <= (start_dt + timedelta(days=2)):
+                    candidate_start = last_existing - timedelta(days=2)
+                    if candidate_start > start_dt and candidate_start < end_dt:
+                        fetch_start_dt = candidate_start
+        except Exception as exc:
+            logger.debug(f"[DataManager] Incremental window check skipped for {base_csv}: {exc}")
+
+    df_fetched = adapter.fetch(resolved, base_tf, fetch_start_dt, end_dt, **adapter_kwargs)
+    df_norm = _normalize_ohlcv_df(df_fetched)
+    if df_norm.empty:
+        raise RuntimeError(
+            f"Historical feed '{adapter.name}' returned empty data for '{resolved}' ({base_tf}) "
+            f"across {fetch_start_dt.date()} -> {end_dt.date()}."
+        )
+
+    source_tag = f"historical:{adapter.name}"
+    _save_canonical_and_legacy(resolved, base_tf, df_norm, source=source_tag)
+
+    df_full_base = _normalize_ohlcv_df(pd.read_csv(base_csv))
+    written_tfs: Dict[str, Dict[str, Any]] = {}
+
+    for tf_item in tfs_to_write:
+        if tf_item == base_tf:
+            df_tf = df_full_base
+        else:
+            df_tf = _resample_ohlcv_df(df_full_base, tf_item)
+            if not df_tf.empty:
+                _save_canonical_and_legacy(resolved, tf_item, df_tf, source=source_tag)
+
+        if stitch_live_tail and adapter.name != "tradingview":
+            try:
+                live_tail = fetch_candles_via_tv(resolved, tf_item, count=500)
+                if live_tail:
+                    _save_canonical_and_legacy(resolved, tf_item, pd.DataFrame(live_tail), source=source_tag)
+            except Exception as exc_tail:
+                logger.warning(f"[DataManager] Live tail stitch skipped for {resolved} ({tf_item}): {exc_tail}")
+
+        tf_path = get_market_dataset_path(resolved, tf_item, check_legacy=False)
+        if os.path.exists(tf_path):
+            df_final = _normalize_ohlcv_df(pd.read_csv(tf_path))
+            if not df_final.empty:
+                start_ts = int(df_final["timestamp"].iloc[0])
+                end_ts = int(df_final["timestamp"].iloc[-1])
+                written_tfs[tf_item] = {
+                    "path": tf_path,
+                    "rows": int(len(df_final)),
+                    "start_timestamp": start_ts,
+                    "end_timestamp": end_ts,
+                    "start_utc": datetime.fromtimestamp(start_ts, tz=timezone.utc).isoformat(),
+                    "end_utc": datetime.fromtimestamp(end_ts, tz=timezone.utc).isoformat(),
+                }
+
+    return {
+        "symbol": resolved,
+        "slug": slug,
+        "source": adapter.name,
+        "fetch_start_utc": fetch_start_dt.isoformat(),
+        "fetch_end_utc": end_dt.isoformat(),
+        "timeframes": written_tfs,
+    }
