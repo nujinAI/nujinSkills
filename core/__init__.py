@@ -1,7 +1,14 @@
 """
 core - The Single Source of Truth quant & execution library for NujinAI.
 """
-from core.data import fetch_ohlcv, resolve_market_symbol
+from core.data import (
+    fetch_ohlcv,
+    resolve_market_symbol,
+    MarketDataEnricher,
+    register_data_enricher,
+    list_data_enrichers,
+    enrich_market_dataframe,
+)
 from core.friction import resolve_asset_friction, get_roundtrip_friction, check_friction_hurdle
 from core.risk import (
     parse_prompt_to_risk,
@@ -30,6 +37,10 @@ from core.portfolio import evaluate_portfolio, print_ascii_report
 __all__ = [
     "fetch_ohlcv",
     "resolve_market_symbol",
+    "MarketDataEnricher",
+    "register_data_enricher",
+    "list_data_enrichers",
+    "enrich_market_dataframe",
     "resolve_asset_friction",
     "get_roundtrip_friction",
     "check_friction_hurdle",

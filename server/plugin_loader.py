@@ -72,6 +72,13 @@ class PluginManager:
                 if os.path.exists(brokers_dir) and os.path.isdir(brokers_dir):
                     broker_files = [f.replace(".py", "") for f in os.listdir(brokers_dir) if f.endswith(".py") and not f.startswith("__")]
 
+                indicators_dir = os.path.join(plugin_path, "indicators")
+                indicator_files = []
+                if os.path.exists(indicators_dir) and os.path.isdir(indicators_dir):
+                    indicator_files = [f.replace(".py", "") for f in os.listdir(indicators_dir) if f.endswith(".py") and not f.startswith("__")]
+
+                skill_md_path = os.path.join(plugin_path, "SKILL.md")
+
                 plugins.append({
                     "id": manifest.get("id", entry),
                     "name": manifest.get("name", entry.capitalize()),
@@ -85,6 +92,8 @@ class PluginManager:
                     "strategy_count": num_strategies,
                     "brokers_dir": brokers_dir if os.path.exists(brokers_dir) else None,
                     "brokers": manifest.get("brokers", broker_files),
+                    "indicators": sorted(indicator_files),
+                    "skill_md": skill_md_path if os.path.exists(skill_md_path) else None,
                     "features": manifest.get("features", []),
                 })
         except Exception as e:

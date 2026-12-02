@@ -118,6 +118,8 @@ def compute_summary_metrics(
             "start_date": time_info.get("start_date"),
             "end_date": time_info.get("end_date"),
             "duration_days": time_info.get("duration_days"),
+            "requested_days": time_info.get("requested_days"),
+            "data_source": time_info.get("data_source"),
             "period_label": time_info.get("period_label"),
             "candles_count": time_info.get("candles_count"),
             "provider_max_reached": time_info.get("provider_max_reached", False),

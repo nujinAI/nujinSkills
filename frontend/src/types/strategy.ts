@@ -44,6 +44,9 @@ export interface ManagedStrategy {
     start_date?: string;
     end_date?: string;
     duration_days?: number;
+    requested_days?: number;
+    data_source?: string;
+    provider_max_reached?: boolean;
     period_label?: string;
     candles_count?: number;
   };
@@ -53,6 +56,9 @@ export interface ManagedStrategy {
     start_date?: string;
     end_date?: string;
     duration_days?: number;
+    requested_days?: number;
+    data_source?: string;
+    provider_max_reached?: boolean;
     period_label?: string;
     candles_count?: number;
   };

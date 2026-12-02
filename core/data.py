@@ -1,10 +1,12 @@
+import contextlib
 import os
 import json
+import threading
 import time
 import logging
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any, Optional
+from typing import Callable, List, Dict, Any, Optional
 
 import pandas as pd
 import numpy as np
@@ -14,6 +16,30 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MARKET_DIR = os.path.join(_ROOT, "data", "market")
 CATALOG_PATH = os.path.join(MARKET_DIR, "catalog.json")
 TV_MAX_BARS = 5000
+
+_PROGRESS_TLS = threading.local()
+
+
+@contextlib.contextmanager
+def progress_context(callback: Optional[Callable[[Dict[str, Any]], None]]):
+    """Thread-local progress callback context for long-running data operations."""
+    prev = getattr(_PROGRESS_TLS, "callback", None)
+    _PROGRESS_TLS.callback = callback
+    try:
+        yield
+    finally:
+        _PROGRESS_TLS.callback = prev
+
+
+def emit_data_progress(event: Dict[str, Any]) -> None:
+    """Safely dispatches a progress event to the active thread-local callback, if any."""
+    cb = getattr(_PROGRESS_TLS, "callback", None)
+    if cb is None:
+        return
+    try:
+        cb(event)
+    except Exception as exc:
+        logger.debug(f"[DataManager] Progress callback error: {exc}")
 
 # Institutional TradingView WebSocket Client
 try:
@@ -494,7 +520,14 @@ def _normalize_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
     return out[CANONICAL_OHLCV_COLUMNS].reset_index(drop=True)
 
 
-def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, legacy_path: Optional[str] = None, source: str = "live") -> None:
+def _save_canonical_and_legacy(
+    symbol: str,
+    timeframe: str,
+    df: pd.DataFrame,
+    legacy_path: Optional[str] = None,
+    source: str = "live",
+    replace_existing: bool = False,
+) -> None:
     """Persists OHLCV DataFrame atomically under a per-dataset file lock and updates catalog."""
     slug = canonical_market_slug(symbol)
     tf = (timeframe or "15m").lower().strip()
@@ -505,8 +538,9 @@ def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, le
         return
 
     with _market_lock(f".{slug}_{tf}.lock"):
-        # Protect deep historical datasets from being truncated by short live slices:
-        if os.path.exists(canon_path):
+        # Protect deep historical datasets from being truncated by short live slices unless
+        # explicitly replacing basis-mismatched data.
+        if not replace_existing and os.path.exists(canon_path):
             try:
                 df_existing = pd.read_csv(canon_path)
                 if not df_existing.empty:
@@ -524,7 +558,7 @@ def _save_canonical_and_legacy(symbol: str, timeframe: str, df: pd.DataFrame, le
             try:
                 os.makedirs(os.path.dirname(legacy_path), exist_ok=True)
                 df_leg = df
-                if os.path.exists(legacy_path):
+                if not replace_existing and os.path.exists(legacy_path):
                     try:
                         df_leg_existing = pd.read_csv(legacy_path)
                         if not df_leg_existing.empty:
@@ -597,7 +631,7 @@ def _read_cached_ohlcv(csv_path: str, eff_count: int, as_dataframe: bool) -> Any
 
 
 def fetch_ohlcv(symbol: str, timeframe: str = "15m", count: int = 1500, period: Optional[str] = None, use_cache: bool = True):
-    """Unified SSOT candle fetcher with dynamic period, timeframe, and deep disk-cache support."""
+    """Unified SSOT candle fetcher with dynamic period, timeframe, plugin historical routing, and deep disk-cache support."""
     tf_sec = _timeframe_to_seconds(timeframe)
     resolved = resolve_market_symbol(symbol)
     eff_count = int(count) if count else 1500
@@ -605,17 +639,50 @@ def fetch_ohlcv(symbol: str, timeframe: str = "15m", count: int = 1500, period: 
     if period_days is not None:
         period_bars = bars_for_days(timeframe, period_days)
         eff_count = max(eff_count, period_bars)
+    req_days = period_days if period_days is not None else max(1, int(np.ceil((eff_count * tf_sec) / 86400.0)))
 
     csv_path = get_market_dataset_path(resolved, timeframe, check_legacy=True)
+    cache_covers_window = False
     if use_cache and os.path.exists(csv_path):
         try:
             df_cached = _read_cached_ohlcv(csv_path, eff_count, as_dataframe=True)
-            if not df_cached.empty and len(df_cached) >= eff_count:
+            if not df_cached.empty:
+                first_ts = int(df_cached["timestamp"].iloc[0])
                 last_ts = int(df_cached["timestamp"].iloc[-1])
-                if (time.time() - last_ts) < tf_sec:
+                span_days = (last_ts - first_ts) / 86400.0
+                cache_covers_window = (len(df_cached) >= eff_count) or (
+                    period_days is not None and span_days >= max(1.0, float(period_days) - 1.5)
+                )
+                if cache_covers_window and (time.time() - last_ts) < tf_sec:
                     return df_cached
         except Exception as e_pre:
             logger.debug(f"[DataManager] Cache pre-check note for '{csv_path}': {e_pre}")
+
+    # Automatic plugin historical-feed backfill when cache does not cover requested window:
+    if use_cache and not cache_covers_window:
+        try:
+            adapter = resolve_historical_feed(resolved, timeframe, source="auto", days=req_days)
+        except ValueError:
+            adapter = None
+        if adapter is not None and adapter.name != "tradingview":
+            try:
+                sync_historical_data(
+                    symbol=resolved,
+                    timeframe=timeframe,
+                    days=req_days,
+                    source=adapter.name,
+                    resample_all=False,
+                    stitch_live_tail=adapter.allows_live_tail_stitch(resolved),
+                    incremental=True,
+                )
+                if os.path.exists(csv_path):
+                    df_synced = _read_cached_ohlcv(csv_path, eff_count, as_dataframe=True)
+                    if not df_synced.empty:
+                        return df_synced
+            except Exception as e_hist:
+                logger.warning(
+                    f"[DataManager] Historical feed '{adapter.name}' backfill note for '{resolved}' ({timeframe}, {req_days}d): {e_hist}"
+                )
 
     tv_count = min(eff_count, TV_MAX_BARS)
     candles = fetch_candles_via_tv(resolved, timeframe, count=tv_count)
@@ -687,6 +754,15 @@ class HistoricalFeedAdapter:
     def supports(self, symbol: str, timeframe: str = "1m") -> bool:
         return False
 
+    def supports_window(self, symbol: str, timeframe: str = "1m", days: Optional[int] = None) -> bool:
+        return self.supports(symbol, timeframe)
+
+    def priority_for(self, symbol: str, timeframe: str = "1m", days: Optional[int] = None) -> int:
+        return int(getattr(self, "priority", 0))
+
+    def allows_live_tail_stitch(self, symbol: str) -> bool:
+        return True
+
     def fetch(
         self,
         symbol: str,
@@ -696,6 +772,140 @@ class HistoricalFeedAdapter:
         **kwargs: Any,
     ) -> pd.DataFrame:
         raise NotImplementedError
+
+    def on_sync_complete(
+        self,
+        symbol: str,
+        base_timeframe: str,
+        target_timeframes: List[str],
+        df_base: pd.DataFrame,
+        **adapter_kwargs: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """Optional post-sync hook for plugin adapters to persist or resample derived datasets."""
+        return None
+
+
+class MarketDataEnricher:
+    """
+    Base interface for pluggable market DataFrame enrichers
+    registered into DATA_ENRICHER_REGISTRY.
+    """
+
+    name: str = "base"
+    priority: int = 50
+    description: str = ""
+
+    def supports(self, symbol: str, timeframe: str = "15m") -> bool:
+        return False
+
+    def enrich(
+        self,
+        df: pd.DataFrame,
+        symbol: str,
+        timeframe: str,
+        *,
+        required: bool = False,
+        auto_sync: bool = False,
+        min_tier: Optional[str] = None,
+        days: Optional[int] = None,
+    ) -> pd.DataFrame:
+        return df
+
+
+DATA_ENRICHER_REGISTRY: Dict[str, MarketDataEnricher] = {}
+
+
+def register_data_enricher(name: str, enricher: MarketDataEnricher) -> None:
+    """Registers a market DataFrame enricher by lowercase name."""
+    key = (name or getattr(enricher, "name", "")).strip().lower()
+    if not key:
+        raise ValueError("Data enricher name cannot be empty.")
+    DATA_ENRICHER_REGISTRY[key] = enricher
+
+
+def list_data_enrichers(load_plugins: bool = True) -> List[Dict[str, Any]]:
+    """Lists all registered market DataFrame enrichers sorted by descending priority."""
+    if load_plugins:
+        _ensure_plugin_feeds_loaded()
+    items = [
+        {
+            "name": name,
+            "priority": int(getattr(enricher, "priority", 0)),
+            "description": str(getattr(enricher, "description", "")),
+        }
+        for name, enricher in DATA_ENRICHER_REGISTRY.items()
+    ]
+    items.sort(key=lambda item: (-item["priority"], item["name"]))
+    return items
+
+
+def enrich_market_dataframe(
+    df: pd.DataFrame,
+    symbol: str,
+    timeframe: str = "15m",
+    *,
+    required: bool = False,
+    auto_sync: bool = False,
+    min_tier: Optional[str] = None,
+    days: Optional[int] = None,
+    load_plugins: bool = True,
+) -> pd.DataFrame:
+    """
+    Runs all matching registered MarketDataEnricher plugins on `df` in descending
+    priority order while preserving `df.index` and core OHLCV columns intact.
+    When `required=True` and no enricher handles `(symbol, timeframe)`, fails loudly.
+    """
+    if df is None or df.empty:
+        if required:
+            raise RuntimeError(
+                f"Cannot enrich empty DataFrame for '{symbol}' ({timeframe})."
+            )
+        return df
+
+    if load_plugins:
+        _ensure_plugin_feeds_loaded()
+
+    resolved = resolve_market_symbol(symbol)
+    candidates = [
+        enricher
+        for enricher in DATA_ENRICHER_REGISTRY.values()
+        if enricher.supports(resolved, timeframe)
+    ]
+    candidates.sort(key=lambda e: (-int(getattr(e, "priority", 0)), str(getattr(e, "name", ""))))
+
+    if not candidates:
+        if required:
+            raise RuntimeError(
+                f"Strategy requires enriched market data for '{resolved}' ({timeframe}), "
+                "but no registered MarketDataEnricher supports it. Ensure the required plugin is installed."
+            )
+        return df
+
+    orig_index = df.index
+    out = df
+    applied = 0
+    for enricher in candidates:
+        res = enricher.enrich(
+            out,
+            resolved,
+            timeframe,
+            required=required,
+            auto_sync=auto_sync,
+            min_tier=min_tier,
+            days=days,
+        )
+        if isinstance(res, pd.DataFrame):
+            out = res
+            applied += 1
+
+    if required and applied == 0:
+        raise RuntimeError(
+            f"Market data enrichment was required for '{resolved}' ({timeframe}) but no enricher produced output."
+        )
+    if len(out) == len(orig_index) and not out.index.equals(orig_index):
+        out = out.copy()
+        out.index = orig_index
+    return out
 
 
 HISTORICAL_FEED_REGISTRY: Dict[str, HistoricalFeedAdapter] = {}
@@ -750,6 +960,7 @@ def resolve_historical_feed(
     timeframe: str = "15m",
     source: str = "auto",
     load_plugins: bool = True,
+    days: Optional[int] = None,
 ) -> HistoricalFeedAdapter:
     """Resolves either an explicit historical feed source or the highest-priority matching adapter."""
     if load_plugins:
@@ -767,11 +978,11 @@ def resolve_historical_feed(
     candidates = [
         adapter
         for adapter in HISTORICAL_FEED_REGISTRY.values()
-        if adapter.supports(resolved, timeframe)
+        if adapter.supports_window(resolved, timeframe, days)
     ]
     if not candidates:
         raise ValueError(f"No registered historical feed supports '{resolved}' ({timeframe}).")
-    candidates.sort(key=lambda a: (-int(getattr(a, "priority", 0)), str(getattr(a, "name", ""))))
+    candidates.sort(key=lambda a: (-int(a.priority_for(resolved, timeframe, days)), str(getattr(a, "name", ""))))
     return candidates[0]
 
 
@@ -866,7 +1077,21 @@ def sync_historical_data(
     for tf_item in tfs_to_write:
         _timeframe_to_seconds(tf_item)
 
-    adapter = resolve_historical_feed(resolved, base_tf, source=source)
+    adapter = resolve_historical_feed(resolved, base_tf, source=source, days=days)
+    effective_stitch = bool(
+        stitch_live_tail
+        and adapter.name != "tradingview"
+        and adapter.allows_live_tail_stitch(resolved)
+    )
+    source_tag = f"historical:{adapter.name}"
+
+    replace_existing = False
+    if not adapter.allows_live_tail_stitch(resolved):
+        existing_meta = get_market_catalog().get(f"{slug}_{base_tf}", {})
+        existing_src = str(existing_meta.get("source") or "")
+        if existing_src and existing_src != source_tag:
+            incremental = False
+            replace_existing = True
 
     end_dt = datetime.now(timezone.utc)
     start_dt = end_dt - timedelta(days=max(1, int(days)))
@@ -886,6 +1111,15 @@ def sync_historical_data(
         except Exception as exc:
             logger.debug(f"[DataManager] Incremental window check skipped for {base_csv}: {exc}")
 
+    emit_data_progress({
+        "stage": "backfill_start",
+        "source": adapter.name,
+        "symbol": resolved,
+        "timeframe": base_tf,
+        "pct": 0,
+        "detail": f"Syncing {resolved} ({base_tf}) via {adapter.name}...",
+    })
+
     df_fetched = adapter.fetch(resolved, base_tf, fetch_start_dt, end_dt, **adapter_kwargs)
     df_norm = _normalize_ohlcv_df(df_fetched)
     if df_norm.empty:
@@ -894,8 +1128,22 @@ def sync_historical_data(
             f"across {fetch_start_dt.date()} -> {end_dt.date()}."
         )
 
-    source_tag = f"historical:{adapter.name}"
-    _save_canonical_and_legacy(resolved, base_tf, df_norm, source=source_tag)
+    emit_data_progress({
+        "stage": "saving",
+        "source": adapter.name,
+        "symbol": resolved,
+        "timeframe": base_tf,
+        "pct": 95,
+        "detail": f"Saving {resolved} ({base_tf}) cache ({len(df_norm):,} bars)...",
+    })
+
+    _save_canonical_and_legacy(
+        resolved,
+        base_tf,
+        df_norm,
+        source=source_tag,
+        replace_existing=replace_existing,
+    )
 
     df_full_base = _normalize_ohlcv_df(pd.read_csv(base_csv))
     written_tfs: Dict[str, Dict[str, Any]] = {}
@@ -906,9 +1154,15 @@ def sync_historical_data(
         else:
             df_tf = _resample_ohlcv_df(df_full_base, tf_item)
             if not df_tf.empty:
-                _save_canonical_and_legacy(resolved, tf_item, df_tf, source=source_tag)
+                _save_canonical_and_legacy(
+                    resolved,
+                    tf_item,
+                    df_tf,
+                    source=source_tag,
+                    replace_existing=replace_existing,
+                )
 
-        if stitch_live_tail and adapter.name != "tradingview":
+        if effective_stitch:
             try:
                 live_tail = fetch_candles_via_tv(resolved, tf_item, count=500)
                 if live_tail:
@@ -931,7 +1185,15 @@ def sync_historical_data(
                     "end_utc": datetime.fromtimestamp(end_ts, tz=timezone.utc).isoformat(),
                 }
 
-    return {
+    ext_meta = adapter.on_sync_complete(
+        resolved,
+        base_tf,
+        tfs_to_write,
+        df_full_base,
+        **adapter_kwargs,
+    )
+
+    report: Dict[str, Any] = {
         "symbol": resolved,
         "slug": slug,
         "source": adapter.name,
@@ -939,3 +1201,6 @@ def sync_historical_data(
         "fetch_end_utc": end_dt.isoformat(),
         "timeframes": written_tfs,
     }
+    if ext_meta is not None:
+        report["extensions"] = ext_meta
+    return report

@@ -110,12 +110,23 @@ def simulate_strategy_bar_returns(
     trades: List[Dict[str, Any]] = []
 
     try:
+        contract = StrategyContract.from_strategy(strat_inst)
+        from core.data import enrich_market_dataframe
+        df_eval = enrich_market_dataframe(
+            df_eval,
+            canon_sym,
+            tf,
+            required=contract.requires_enrichment,
+            auto_sync=contract.requires_enrichment,
+            min_tier=contract.min_enrichment_tier,
+            days=days,
+        )
+
         if hasattr(strat_inst, "compute_indicators"):
             df_eval = strat_inst.compute_indicators(df_eval)
 
         if hasattr(strat_inst, "generate_signals"):
             sig_df = strat_inst.generate_signals(df_eval)
-            contract = StrategyContract.from_strategy(strat_inst)
             # Unit-normalized capital (account_size = 1.0 -> pnl_dollars == fractional return, zero hardcoded capital)
             risk_pct = contract.risk_pct_1r
             max_daily_l = contract.max_daily_losses

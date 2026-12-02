@@ -20,11 +20,28 @@ empirical rigor BEFORE touching the locked Blind Out-of-Sample window:
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
 from core.friction import get_roundtrip_friction
+
+MARKET_PROFILER_EXTENSIONS: List[Tuple[str, Callable[[pd.DataFrame, str, str], Optional[Dict[str, Any]]]]] = []
+
+
+def register_profiler_extension(
+    name: str,
+    fn: Callable[[pd.DataFrame, str, str], Optional[Dict[str, Any]]],
+) -> None:
+    """Registers a pluggable market microstructure profiler extension."""
+    key = (name or "").strip().lower()
+    if not key:
+        raise ValueError("Profiler extension name cannot be empty.")
+    for idx, (existing_name, _) in enumerate(MARKET_PROFILER_EXTENSIONS):
+        if existing_name == key:
+            MARKET_PROFILER_EXTENSIONS[idx] = (key, fn)
+            return
+    MARKET_PROFILER_EXTENSIONS.append((key, fn))
 
 
 def _ensure_utc_index(df: pd.DataFrame) -> pd.DataFrame:
@@ -134,7 +151,7 @@ def profile_market_microstructure(
     except Exception:
         pass
 
-    return {
+    result: Dict[str, Any] = {
         "symbol": symbol,
         "timeframe": timeframe,
         "in_sample_bars": n,
@@ -155,6 +172,22 @@ def profile_market_microstructure(
         "peak_utc_hours": top_utc_hours,
         "quiet_utc_hours": quiet_utc_hours,
     }
+
+    try:
+        from core.data import _ensure_plugin_feeds_loaded
+        _ensure_plugin_feeds_loaded()
+    except Exception:
+        pass
+
+    extensions_out: Dict[str, Any] = {}
+    for ext_name, ext_fn in MARKET_PROFILER_EXTENSIONS:
+        ext_res = ext_fn(d, symbol, timeframe)
+        if ext_res:
+            extensions_out[ext_name] = ext_res
+    if extensions_out:
+        result["extensions"] = extensions_out
+
+    return result
 
 
 def check_causality_prefix_invariance(

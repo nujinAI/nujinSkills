@@ -24,7 +24,8 @@ PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from core.data import bars_for_days, fetch_ohlcv, resolve_market_symbol
+from core.data import bars_for_days, enrich_market_dataframe, fetch_ohlcv, resolve_market_symbol
+from core.execution_engine import StrategyContract
 from core.hypothesis_validator import (
     profile_market_microstructure,
     validate_strategy_in_sample,
@@ -36,7 +37,15 @@ def _bars_for_days(tf: str, days: int) -> int:
     return bars_for_days(tf, days)
 
 
-def _fetch_is_slice(symbol: str, tf: str, days: int):
+def _fetch_is_slice(
+    symbol: str,
+    tf: str,
+    days: int,
+    *,
+    require_enrichment: bool = False,
+    auto_sync_enrichment: bool = False,
+    min_enrichment_tier: str | None = None,
+):
     sym = resolve_market_symbol(symbol)
     df = fetch_ohlcv(sym, timeframe=tf, count=_bars_for_days(tf, days))
     if df is None or len(df) < 120:
@@ -56,7 +65,17 @@ def _fetch_is_slice(symbol: str, tf: str, days: int):
         df = df_win
 
     split_idx = int(len(df) * 0.667)
-    return sym, df.iloc[:split_idx].copy(), len(df) - split_idx
+    df_is = df.iloc[:split_idx].copy()
+    df_is = enrich_market_dataframe(
+        df_is,
+        sym,
+        tf,
+        required=require_enrichment,
+        auto_sync=auto_sync_enrichment,
+        min_tier=min_enrichment_tier,
+        days=days,
+    )
+    return sym, df_is, len(df) - split_idx
 
 
 def _load_strategy_instance(strategy_arg: str):
@@ -101,6 +120,7 @@ def parse_args():
     p.add_argument("--symbol", type=str, default=None, help="Market symbol (auto-read from strategy if omitted)")
     p.add_argument("--tf", type=str, default=None, help="Timeframe (auto-read from strategy if omitted)")
     p.add_argument("--days", type=int, default=60, help="Total history window in days (66.7%% IS / 33.3%% locked OOS)")
+    p.add_argument("--enrich", action="store_true", help="Auto-sync/attach installed plugin data enrichers during --profile")
     p.add_argument("--json", action="store_true", help="Output compact JSON")
     return p.parse_args()
 
@@ -111,7 +131,13 @@ def main():
     if args.profile:
         symbol = args.symbol or "OANDA:XAUUSD"
         tf = args.tf or "15m"
-        sym, df_is, oos_locked = _fetch_is_slice(symbol, tf, args.days)
+        sym, df_is, oos_locked = _fetch_is_slice(
+            symbol,
+            tf,
+            args.days,
+            require_enrichment=bool(args.enrich),
+            auto_sync_enrichment=bool(args.enrich),
+        )
         prof = profile_market_microstructure(df_is, sym, timeframe=tf)
         prof["blind_oos_bars_locked"] = oos_locked
         if args.json:
@@ -128,6 +154,9 @@ def main():
         print(f"  Regime Mix   : Bull {rm['bull']}% | Bear {rm['bear']}% | Ranging {rm['ranging']}%")
         if prof["peak_utc_hours"]:
             print(f"  UTC Activity : Peak={prof['peak_utc_hours']} | Quiet={prof['quiet_utc_hours']}")
+        for ext_name, ext_data in prof.get("extensions", {}).items():
+            summary_items = [f"{k}={v}" for k, v in list(ext_data.items())[:6]]
+            print(f"  Ext[{ext_name:<8}]: " + " | ".join(summary_items))
         print("=" * 76)
         return
 
@@ -138,7 +167,15 @@ def main():
     strat_obj, strat_name = _load_strategy_instance(args.strategy)
     symbol = args.symbol or getattr(strat_obj, "symbol", "OANDA:XAUUSD")
     tf = args.tf or getattr(strat_obj, "timeframe", "15m")
-    sym, df_is, oos_locked = _fetch_is_slice(symbol, tf, args.days)
+    contract = StrategyContract.from_strategy(strat_obj)
+    sym, df_is, oos_locked = _fetch_is_slice(
+        symbol,
+        tf,
+        args.days,
+        require_enrichment=contract.requires_enrichment,
+        auto_sync_enrichment=contract.requires_enrichment,
+        min_enrichment_tier=contract.min_enrichment_tier,
+    )
     rep = validate_strategy_in_sample(strat_obj, df_is, sym)
     rep["strategy"] = strat_name
     rep["timeframe"] = tf

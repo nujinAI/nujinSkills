@@ -190,3 +190,180 @@ def test_bars_for_days_ssot_in_validate_hypothesis() -> None:
     assert cd.bars_for_days("5m", 90) > 15000
     assert vh._bars_for_days("5m", 90) == cd.bars_for_days("5m", 90)
     assert vh._bars_for_days("15m", 365) == cd.bars_for_days("15m", 365)
+
+
+def test_fetch_ohlcv_auto_routes_to_plugin_feed_when_cache_short(
+    isolated_market_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_registry = dict(cd.HISTORICAL_FEED_REGISTRY)
+    monkeypatch.setattr(cd, "_PLUGIN_FEEDS_LOADED", True)
+    fetched_calls = []
+
+    class _DeepPluginFeed(cd.HistoricalFeedAdapter):
+        name = "deep_plugin"
+        priority = 85
+
+        def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+            return symbol == "OANDA:XAUUSD"
+
+        def allows_live_tail_stitch(self, symbol: str) -> bool:
+            return False
+
+        def fetch(self, symbol: str, timeframe: str, start_dt: datetime, end_dt: datetime, **kwargs: Any) -> pd.DataFrame:
+            fetched_calls.append((symbol, timeframe, start_dt, end_dt))
+            now_s = (int(end_dt.timestamp()) // 900) * 900
+            count = 10500
+            return pd.DataFrame(_make_1m_candles(now_s - (count - 1) * 900, count, step_sec=900))
+
+    try:
+        cd.register_historical_feed("deep_plugin", _DeepPluginFeed())
+        with patch.object(cd, "fetch_candles_via_tv", side_effect=AssertionError("TV should not be called")) as mock_tv:
+            df = cd.fetch_ohlcv("OANDA:XAUUSD", timeframe="15m", count=3000, period="90d", use_cache=True)
+
+        mock_tv.assert_not_called()
+        assert len(fetched_calls) == 1
+        assert len(df) == cd.bars_for_days("15m", 90)
+    finally:
+        cd.HISTORICAL_FEED_REGISTRY.clear()
+        cd.HISTORICAL_FEED_REGISTRY.update(orig_registry)
+
+
+def test_resolve_historical_feed_respects_supports_window_and_priority_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_registry = dict(cd.HISTORICAL_FEED_REGISTRY)
+    monkeypatch.setattr(cd, "_PLUGIN_FEEDS_LOADED", True)
+
+    class _ShortWindowFeed(cd.HistoricalFeedAdapter):
+        name = "short_feed"
+        priority = 65
+
+        def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+            return True
+
+        def supports_window(self, symbol: str, timeframe: str = "1m", days: int | None = None) -> bool:
+            return days is None or days <= 60
+
+    class _DeepFallbackFeed(cd.HistoricalFeedAdapter):
+        name = "deep_fallback"
+        priority = 55
+
+        def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+            return True
+
+    try:
+        cd.register_historical_feed("short_feed", _ShortWindowFeed())
+        cd.register_historical_feed("deep_fallback", _DeepFallbackFeed())
+
+        assert cd.resolve_historical_feed("CME_MINI:ES1!", "30m", source="auto", load_plugins=False, days=30).name == "short_feed"
+        assert cd.resolve_historical_feed("CME_MINI:ES1!", "30m", source="auto", load_plugins=False, days=90).name == "deep_fallback"
+    finally:
+        cd.HISTORICAL_FEED_REGISTRY.clear()
+        cd.HISTORICAL_FEED_REGISTRY.update(orig_registry)
+
+
+def test_sync_historical_data_replaces_basis_mismatched_cache_when_no_stitch(
+    isolated_market_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_registry = dict(cd.HISTORICAL_FEED_REGISTRY)
+    monkeypatch.setattr(cd, "_PLUGIN_FEEDS_LOADED", True)
+
+    # Seed old basis-mismatched cache at price 20000 with source="data_tool_backtest"
+    now_s = (int(datetime.now(timezone.utc).timestamp()) // 1800) * 1800
+    old_df = pd.DataFrame(_make_1m_candles(now_s - 9 * 1800, 10, step_sec=1800, base_price=20000.0))
+    cd._save_canonical_and_legacy("CME_MINI:NQ1!", "30m", old_df, source="data_tool_backtest")
+
+    class _ProxyNoStitchFeed(cd.HistoricalFeedAdapter):
+        name = "proxy_cfd"
+        priority = 95
+
+        def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+            return True
+
+        def allows_live_tail_stitch(self, symbol: str) -> bool:
+            return False
+
+        def fetch(self, symbol: str, timeframe: str, start_dt: datetime, end_dt: datetime, **kwargs: Any) -> pd.DataFrame:
+            return pd.DataFrame(_make_1m_candles(now_s - 4 * 1800, 5, step_sec=1800, base_price=19800.0))
+
+    try:
+        cd.register_historical_feed("proxy_cfd", _ProxyNoStitchFeed())
+        report = cd.sync_historical_data(
+            symbol="CME_MINI:NQ1!",
+            timeframe="30m",
+            days=10,
+            source="proxy_cfd",
+            stitch_live_tail=True,
+            incremental=True,
+        )
+        assert report["timeframes"]["30m"]["rows"] == 5
+        csv_path = cd.get_market_dataset_path("CME_MINI:NQ1!", "30m", check_legacy=False)
+        df_written = pd.read_csv(csv_path)
+        assert df_written["close"].max() < 19900.0
+    finally:
+        cd.HISTORICAL_FEED_REGISTRY.clear()
+        cd.HISTORICAL_FEED_REGISTRY.update(orig_registry)
+
+
+def test_backtest_engine_respects_days_window_and_records_data_source() -> None:
+    from core.analytics import compute_summary_metrics
+    from server.services.backtest_engine import _derive_dataset_time_period
+
+    now_s = int(datetime.now(timezone.utc).timestamp())
+    df_c = pd.DataFrame(_make_1m_candles(now_s - 100 * 86400, 100, step_sec=86400))
+    trades = [
+        {"entry_time": now_s - 10 * 86400, "exit_time": now_s - 9 * 86400, "pnl_pct": 1.0, "pnl_dollars": 50.0},
+        {"entry_time": now_s - 5 * 86400, "exit_time": now_s - 4 * 86400, "pnl_pct": 0.5, "pnl_dollars": 25.0},
+    ]
+    tp = _derive_dataset_time_period(df_c, trades, days=30, timeframe="1d", data_source="historical:custom_feed")
+    assert tp["data_source"] == "historical:custom_feed"
+    assert tp["requested_days"] == 30
+    assert 29.0 <= tp["duration_days"] <= 31.0
+
+    summary = compute_summary_metrics(trades, account_size=5000.0, time_info=tp, dsr=0.98, mdd_99=0.01)
+    assert summary["data_source"] == "historical:custom_feed"
+    assert summary["requested_days"] == 30
+
+
+def test_progress_context_captures_sync_events_and_restores_state(
+    isolated_market_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_registry = dict(cd.HISTORICAL_FEED_REGISTRY)
+    monkeypatch.setattr(cd, "_PLUGIN_FEEDS_LOADED", True)
+    seen_events = []
+
+    class _ProgressFeed(cd.HistoricalFeedAdapter):
+        name = "progress_feed"
+        priority = 95
+
+        def supports(self, symbol: str, timeframe: str = "1m") -> bool:
+            return True
+
+        def allows_live_tail_stitch(self, symbol: str) -> bool:
+            return False
+
+        def fetch(self, symbol: str, timeframe: str, start_dt: datetime, end_dt: datetime, **kwargs: Any) -> pd.DataFrame:
+            cd.emit_data_progress({"stage": "downloading", "source": self.name, "pct": 50, "detail": "Halfway"})
+            now_s = (int(end_dt.timestamp()) // 900) * 900
+            return pd.DataFrame(_make_1m_candles(now_s - 4 * 900, 5, step_sec=900))
+
+    try:
+        cd.register_historical_feed("progress_feed", _ProgressFeed())
+        with cd.progress_context(seen_events.append):
+            cd.sync_historical_data("OANDA:XAUUSD", timeframe="15m", days=2, source="progress_feed")
+
+        stages = [ev["stage"] for ev in seen_events]
+        assert stages == ["backfill_start", "downloading", "saving"]
+        assert seen_events[1]["pct"] == 50
+
+        # After exiting context, thread-local callback is restored to None
+        extra = []
+        cd.emit_data_progress({"stage": "after"})
+        assert extra == []
+        assert len(seen_events) == 3
+    finally:
+        cd.HISTORICAL_FEED_REGISTRY.clear()
+        cd.HISTORICAL_FEED_REGISTRY.update(orig_registry)

@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger("NujinWebSocketRouter")
@@ -13,8 +14,13 @@ class ConnectionManager:
         self.active_connections: List[WebSocket] = []
         self.widget_state: Dict[str, Any] = {}
         self.signal_history: List[Dict[str, Any]] = []
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def connect(self, websocket: WebSocket):
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         await websocket.accept()
         self.active_connections.append(websocket)
         for widget in self.widget_state.values():
@@ -28,6 +34,10 @@ class ConnectionManager:
             self.active_connections.remove(websocket)
 
     async def broadcast(self, message: dict):
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         event_type = message.get("event_type")
         payload = message.get("payload", {})
 
@@ -46,6 +56,16 @@ class ConnectionManager:
 
         for dead_conn in to_remove:
             self.disconnect(dead_conn)
+
+    def broadcast_threadsafe(self, message: dict) -> None:
+        """Schedules a WebSocket broadcast safely from worker threads."""
+        loop = self._loop
+        if loop is None or loop.is_closed() or not self.active_connections:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self.broadcast(message), loop)
+        except Exception:
+            pass
 
 
 manager = ConnectionManager()

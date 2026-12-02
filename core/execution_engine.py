@@ -42,6 +42,8 @@ class StrategyContract:
     risk_pct_1r: float = 0.0035
     daily_carry_bps: float = 0.0
     friction_override: Optional[Dict[str, float]] = None
+    requires_enrichment: bool = False
+    min_enrichment_tier: Optional[str] = None
 
     @classmethod
     def from_strategy(cls, strat_inst: Any = None) -> "StrategyContract":
@@ -107,6 +109,9 @@ class StrategyContract:
         )
         daily_carry_bps = float(getattr(strat_inst, "daily_carry_bps", 0.0) or 0.0)
         friction_override = getattr(strat_inst, "friction_override", None)
+        requires_enrichment = bool(getattr(strat_inst, "requires_enrichment", False))
+        raw_min_tier = getattr(strat_inst, "min_enrichment_tier", None)
+        min_enrichment_tier = str(raw_min_tier).strip().lower() if raw_min_tier else None
 
         return cls(
             max_hold_bars=max_hold_bars,
@@ -123,6 +128,8 @@ class StrategyContract:
             risk_pct_1r=risk_pct_1r,
             daily_carry_bps=daily_carry_bps,
             friction_override=friction_override,
+            requires_enrichment=requires_enrichment,
+            min_enrichment_tier=min_enrichment_tier,
         )
 
     def resolve_daily_profit_cap_dollars(self, account_size: float) -> Optional[float]:

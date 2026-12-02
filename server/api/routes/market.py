@@ -161,6 +161,31 @@ async def get_strategy_primitives(
     return candles_res.get("primitives", {"lines": [], "series": {}, "boxes": [], "levels": [], "hud_items": []})
 
 
+@router.get("/api/market/sources")
+async def get_market_sources(
+    symbol: Optional[str] = None,
+    timeframe: str = "15m",
+    days: int = 30,
+):
+    """Lists installed historical data feed adapters and resolves the active auto-selected source."""
+    from core.data import list_historical_feeds, resolve_historical_feed
+
+    sources = list_historical_feeds(load_plugins=True)
+    resolved_info = None
+    if symbol:
+        try:
+            adapter = resolve_historical_feed(symbol, timeframe=timeframe, source="auto", load_plugins=True, days=days)
+            resolved_info = {
+                "name": adapter.name,
+                "priority": int(adapter.priority_for(data_manager.resolve_market_symbol(symbol), timeframe, days)),
+                "description": str(getattr(adapter, "description", "")),
+                "supports_ticks": bool(getattr(adapter, "supports_ticks", False)),
+            }
+        except ValueError as exc:
+            resolved_info = {"name": "tradingview", "error": str(exc)}
+    return {"sources": sources, "resolved": resolved_info}
+
+
 @router.get("/api/widgets")
 async def get_widgets():
     return {"widgets": list(manager.widget_state.values())}

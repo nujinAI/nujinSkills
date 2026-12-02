@@ -45,7 +45,7 @@
           {{ timePeriodLabel }}
         </span>
         <span v-if="backtestSummary?.provider_max_reached" class="badge badge-sm badge-warning/20 text-warning text-[10px] font-mono hidden md:inline-flex">
-          Max TV Depth
+          Max {{ activeDataSourceLabel }} Depth
         </span>
       </div>
 
@@ -54,7 +54,7 @@
         <!-- Duration Horizon -->
         <div class="join border border-base-content/10 rounded-lg overflow-hidden bg-base-300">
           <button
-            v-for="d in [14, 30, 60, 90]"
+            v-for="d in [14, 30, 60, 90, 180, 365]"
             :key="d"
             @click="selectedDays = d"
             class="btn btn-xs join-item px-2 font-mono text-[10px]"
@@ -89,16 +89,32 @@
     </div>
 
     <!-- Active Backtest Progress Banner -->
-    <div v-if="loadingBacktest" class="alert alert-info border border-info/40 bg-info/10 text-xs py-3 px-4 rounded-xl flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <span class="loading loading-spinner loading-sm text-info" />
-        <div>
-          <strong class="font-bold block text-base-content">Executing Single-Source-of-Truth Quantitative Backtest</strong>
-          <span class="text-base-content/70 text-[11px]">
-            Mining {{ selectedDays }}d of {{ currentStrategyRecord?.symbol || 'XAU/USD' }} ({{ currentStrategyRecord?.timeframe || '5m' }}) OHLCV via TradingView Single Source of Truth...
-          </span>
+    <div v-if="loadingBacktest" class="alert alert-info border border-info/40 bg-info/10 text-xs py-3 px-4 rounded-xl block">
+      <div class="flex items-center justify-between gap-3 w-full">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="loading loading-spinner loading-sm text-info shrink-0" />
+          <div class="min-w-0">
+            <strong class="font-bold block text-base-content">Executing Single-Source-of-Truth Quantitative Backtest</strong>
+            <span class="text-base-content/70 text-[11px] block truncate">
+              {{ activeBacktestDetail }}
+            </span>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+          <span class="badge badge-sm badge-info/20 text-info font-bold">{{ activeBacktestPct }}%</span>
+          <span class="text-base-content/60">{{ formattedElapsed }}</span>
         </div>
       </div>
+      <progress
+        v-if="activeBacktestPct > 0"
+        class="progress progress-info w-full h-1.5 mt-2"
+        :value="activeBacktestPct"
+        max="100"
+      />
+      <progress
+        v-else
+        class="progress progress-info w-full h-1.5 mt-2"
+      />
     </div>
 
     <!-- Key Quant Metrics Ribbon -->
@@ -262,6 +278,10 @@
             <span class="text-base-content/50 block text-[10px] uppercase">Audit Window</span>
             <strong class="text-primary text-xs">{{ backtestSummary?.duration_days ? `${backtestSummary.duration_days.toFixed(1)} days` : '—' }}</strong>
           </div>
+          <div class="p-2.5 rounded-lg bg-base-300/50 border border-base-content/5 col-span-2">
+            <span class="text-base-content/50 block text-[10px] uppercase">Data Source</span>
+            <strong class="text-secondary text-xs font-mono">{{ activeDataSourceLabel }}</strong>
+          </div>
         </div>
 
         <!-- Market Regime Survival Table -->
@@ -358,7 +378,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   Sliders,
   ChevronDown,
@@ -375,6 +395,7 @@ import StatusBadge from '../common/StatusBadge.vue';
 import UnifiedEquityChart from '../common/UnifiedEquityChart.vue';
 import EmptyState from '../common/EmptyState.vue';
 import { useStrategies, deduplicateStrategies, formatStrategyTitle } from '../../composables/useStrategies';
+import { useWebSocket } from '../../composables/useWebSocket';
 
 const {
   managedStrategies,
@@ -386,10 +407,91 @@ const {
   deployStrategy,
 } = useStrategies();
 
+const { backtestProgress, latestBacktestResult } = useWebSocket();
+
 const deduplicatedStrategies = computed(() => deduplicateStrategies(managedStrategies.value));
 
 const selectedDays = ref(30);
 const selectedAccountTier = ref(5000);
+const resolvedDataSource = ref('tradingview');
+const elapsedSeconds = ref(0);
+let elapsedTimer: ReturnType<typeof setInterval> | null = null;
+
+const stopElapsedTimer = () => {
+  if (elapsedTimer !== null) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+};
+
+watch(
+  loadingBacktest,
+  (isLoading) => {
+    stopElapsedTimer();
+    if (isLoading) {
+      backtestProgress.value = null;
+      elapsedSeconds.value = 0;
+      elapsedTimer = setInterval(() => {
+        elapsedSeconds.value += 1;
+      }, 1000);
+    }
+  },
+  { immediate: true }
+);
+
+const formattedElapsed = computed(() => {
+  const mins = Math.floor(elapsedSeconds.value / 60);
+  const secs = elapsedSeconds.value % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+});
+
+const matchingProgress = computed(() => {
+  const prog = backtestProgress.value;
+  if (!prog) return null;
+  const target = cleanSelectedName.value.toLowerCase();
+  if (prog.strategy && prog.strategy.toLowerCase() !== target) return null;
+  return prog;
+});
+
+const activeBacktestPct = computed(() => {
+  return matchingProgress.value?.pct ?? 0;
+});
+
+const activeBacktestDetail = computed(() => {
+  if (matchingProgress.value?.detail) {
+    return matchingProgress.value.detail;
+  }
+  return `Mining ${selectedDays.value}d of ${currentStrategyRecord.value?.symbol || 'XAU/USD'} (${currentStrategyRecord.value?.timeframe || '5m'}) OHLCV via ${activeDataSourceLabel.value}...`;
+});
+
+watch(latestBacktestResult, (res) => {
+  if (!res || !res.strategy) return;
+  if (res.strategy.toLowerCase() === cleanSelectedName.value.toLowerCase()) {
+    selectedBacktestData.value = res;
+  }
+});
+
+const refreshResolvedDataSource = async () => {
+  const sym = currentStrategyRecord.value?.symbol;
+  const tf = currentStrategyRecord.value?.timeframe || '15m';
+  if (!sym) return;
+  try {
+    const params = new URLSearchParams({
+      symbol: sym,
+      timeframe: tf,
+      days: String(selectedDays.value || 30),
+    });
+    const res = await fetch(`/api/market/sources?${params.toString()}`);
+    if (res.ok) {
+      const payload = await res.json();
+      if (payload?.resolved?.name) {
+        resolvedDataSource.value = String(payload.resolved.name);
+      }
+    }
+  } catch {
+    // Keep existing fallback label cleanly
+  }
+};
 
 const cleanSelectedName = computed(() => {
   return (selectedStrategy.value || 'Select Strategy').replace('.py', '');
@@ -403,6 +505,22 @@ const currentStrategyRecord = computed(() => {
 const backtestSummary = computed(() => {
   return selectedBacktestData.value?.summary || currentStrategyRecord.value?.latest_backtest || null;
 });
+
+const activeDataSourceLabel = computed(() => {
+  if (loadingBacktest.value) {
+    return resolvedDataSource.value || 'tradingview';
+  }
+  const src = backtestSummary.value?.data_source || selectedBacktestData.value?.data_source || resolvedDataSource.value || 'tradingview';
+  return String(src).replace(/^historical:/, '');
+});
+
+watch(
+  [() => currentStrategyRecord.value?.symbol, () => currentStrategyRecord.value?.timeframe, selectedDays],
+  () => {
+    refreshResolvedDataSource();
+  },
+  { immediate: true }
+);
 
 const equityCurve = computed(() => {
   return selectedBacktestData.value?.equity_curve || currentStrategyRecord.value?.backtest_equity_curve || [];
@@ -587,5 +705,9 @@ onMounted(() => {
   if (selectedStrategy.value) {
     selectStrategy(selectedStrategy.value);
   }
+});
+
+onUnmounted(() => {
+  stopElapsedTimer();
 });
 </script>

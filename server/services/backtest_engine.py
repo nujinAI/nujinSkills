@@ -22,7 +22,7 @@ from server.constants import trade_annualization_factor, MAX_MDD_99
 from core.friction import get_roundtrip_friction
 from core.simulation import run_discrete_simulation, resolve_strategy_close_eod
 from core.execution_engine import StrategyContract
-from core.data import bars_for_days, get_market_price_precision
+from core.data import bars_for_days, enrich_market_dataframe, get_market_price_precision
 from core.regimes import classify_market_regimes, compute_regime_breakdown
 from core.analytics import (
     compute_summary_metrics,
@@ -81,7 +81,8 @@ def _derive_dataset_time_period(
     df_c: pd.DataFrame,
     trades_detail: List[Dict[str, Any]],
     days: Optional[int],
-    timeframe: str
+    timeframe: str,
+    data_source: str = "tradingview",
 ) -> Dict[str, Any]:
     """Derives precise timestamp ranges and labels for the evaluated backtest period."""
     valid_ts = df_c[df_c['timestamp'] > 1000000000]['timestamp'] if 'timestamp' in df_c.columns else pd.Series([])
@@ -112,6 +113,8 @@ def _derive_dataset_time_period(
         "start_date": start_date_str,
         "end_date": end_date_str,
         "duration_days": duration_days,
+        "requested_days": int(days) if (days and days > 0) else None,
+        "data_source": data_source,
         "period_label": period_label,
         "candles_count": candles_count,
         "provider_max_reached": provider_max_reached,
@@ -223,97 +226,180 @@ def _run_real_backtest_impl(
     days_req = int(days) if (days and days > 0) else 30
     needed_count = bars_for_days(timeframe, days_req)
 
-    period_str = f"{max(days_req, 30)}d"
+    period_str = f"{days_req}d"
     df_dynamic = None
+    data_source = "tradingview"
+    fetched_from_broker = False
 
-    # 1a. Active Broker Plugin Provider (Single Source of Truth with Live Execution):
-    # If a broker plugin is connected and supplies market data via ProviderRegistry,
-    # Backtest MUST use that exact same candle feed as Live.
-    try:
-        from server.brokers.registry import broker_registry
-        from server.providers.base import ProviderRegistry
-        active_broker = broker_registry.get_broker()
-        is_paper_broker = getattr(active_broker, "broker_id", "paper") == "paper"
-        if active_broker and getattr(active_broker, "is_connected", False) and not is_paper_broker and hasattr(active_broker, "get_market_data_provider"):
-            live_provider = ProviderRegistry.get_provider(canon_sym, timeframe)
-            if live_provider and hasattr(live_provider, "get_candles"):
-                provider_candles = live_provider.get_candles(count=needed_count)
-                if provider_candles and len(provider_candles) >= 50:
-                    df_dynamic = pd.DataFrame(provider_candles)
-                    logger.info(
-                        f"[BacktestEngine] Single Source of Truth fetch for {canon_sym} ({timeframe}): "
-                        f"{len(df_dynamic)} candles from active broker provider ({type(live_provider).__name__})"
-                    )
-    except Exception as e_bp:
-        logger.warning(f"[BacktestEngine] Active broker provider fetch note: {e_bp}")
-
-    # 1b. Default Universal Feed (when in Paper mode or no broker data provider is active)
-    if df_dynamic is None or df_dynamic.empty:
-        logger.info(f"[BacktestEngine] Single Source of Truth fetch for {canon_sym} ({timeframe}, count={needed_count}, days={days_req}) via core.data...")
+    def _emit_bt_progress(stage: str, pct: int, detail: str, extra: Optional[Dict[str, Any]] = None) -> None:
         try:
-            df_dynamic = fetch_ohlcv(symbol=canon_sym, timeframe=timeframe, count=needed_count, period=period_str, use_cache=True)
-        except Exception as e_dyn:
-            logger.warning(f"[BacktestEngine] core.data fetch note: {e_dyn}, checking existing dataset on disk")
+            from server.api.websocket import manager
+            payload: Dict[str, Any] = {
+                "strategy": clean_name,
+                "symbol": canon_sym,
+                "timeframe": timeframe,
+                "days": days_req,
+                "stage": stage,
+                "pct": max(0, min(100, int(pct))),
+                "detail": detail,
+            }
+            if extra:
+                payload.update(extra)
+            manager.broadcast_threadsafe({"event_type": "BACKTEST_PROGRESS", "payload": payload})
+        except Exception:
+            pass
 
-    if df_dynamic is not None and not df_dynamic.empty:
-        try:
-            df_dynamic_reset = df_dynamic.copy()
-            if not isinstance(df_dynamic_reset.index, pd.RangeIndex):
-                df_dynamic_reset = df_dynamic_reset.reset_index(drop=True)
-            if "time" in df_dynamic_reset.columns and "timestamp" not in df_dynamic_reset.columns:
-                df_dynamic_reset["timestamp"] = df_dynamic_reset["time"]
-            elif "timestamp" in df_dynamic_reset.columns and "time" not in df_dynamic_reset.columns:
-                df_dynamic_reset["time"] = df_dynamic_reset["timestamp"]
+    def _on_data_progress(ev: Dict[str, Any]) -> None:
+        raw_pct = int(ev.get("pct") or 0)
+        mapped_pct = 5 + int((max(0, min(100, raw_pct)) * 60) / 100)
+        _emit_bt_progress(
+            stage=str(ev.get("stage") or "downloading"),
+            pct=mapped_pct,
+            detail=str(ev.get("detail") or f"Syncing {canon_sym} ({timeframe})..."),
+            extra={
+                "source": ev.get("source"),
+                "completed": ev.get("completed"),
+                "total": ev.get("total"),
+            },
+        )
 
-            data_manager._save_canonical_and_legacy(canon_sym, timeframe, df_dynamic_reset, legacy_path=candles_file, source="data_tool_backtest")
-        except Exception as e_save:
-            logger.warning(f"[BacktestEngine] Dataset save note: {e_save}")
+    _emit_bt_progress("fetching", 2, f"Preparing {days_req}d of {canon_sym} ({timeframe})...")
 
-    if not os.path.exists(candles_file):
-        raise FileNotFoundError(f"[BacktestEngine] Candle dataset file not found: {candles_file}")
-
-    # Generate fresh features.csv atomically in-process using canonical core indicator library
     try:
-        from core.indicators import compute_all_standard_features
-        df_raw = pd.read_csv(candles_file)
-        if not df_raw.empty:
-            df_feat = compute_all_standard_features(df_raw)
-            tmp_feat = f"{features_file}.{os.getpid()}.tmp"
-            df_feat.to_csv(tmp_feat, index=False)
-            os.replace(tmp_feat, features_file)
-            logger.info(f"[BacktestEngine] Synchronized fresh feature set ({len(df_feat)} rows) to {features_file}")
-    except Exception as e_feat:
-        logger.warning(f"[BacktestEngine] Feature generation note: {e_feat}")
+        # 1a. Active Broker Plugin Provider (Single Source of Truth with Live Execution):
+        # If a broker plugin is connected and supplies market data covering the requested window,
+        # Backtest uses that exact same candle feed as Live; otherwise fall through to core.data
+        # historical feeds so deep multi-month windows are honored.
+        try:
+            from server.brokers.registry import broker_registry
+            from server.providers.base import ProviderRegistry
+            active_broker = broker_registry.get_broker()
+            is_paper_broker = getattr(active_broker, "broker_id", "paper") == "paper"
+            if active_broker and getattr(active_broker, "is_connected", False) and not is_paper_broker and hasattr(active_broker, "get_market_data_provider"):
+                live_provider = ProviderRegistry.get_provider(canon_sym, timeframe)
+                if live_provider and hasattr(live_provider, "get_candles"):
+                    provider_candles = live_provider.get_candles(count=needed_count)
+                    if provider_candles and len(provider_candles) >= 50:
+                        first_b = int(provider_candles[0].get("timestamp") or provider_candles[0].get("time") or 0)
+                        last_b = int(provider_candles[-1].get("timestamp") or provider_candles[-1].get("time") or 0)
+                        broker_span_days = (last_b - first_b) / 86400.0 if (first_b > 0 and last_b > first_b) else 0.0
+                        if broker_span_days >= max(1.0, float(days_req) - 1.5):
+                            df_dynamic = pd.DataFrame(provider_candles)
+                            fetched_from_broker = True
+                            data_source = f"broker:{getattr(active_broker, 'broker_id', 'broker')}"
+                            logger.info(
+                                f"[BacktestEngine] Single Source of Truth fetch for {canon_sym} ({timeframe}): "
+                                f"{len(df_dynamic)} candles ({broker_span_days:.1f}d) from active broker provider ({type(live_provider).__name__})"
+                            )
+        except Exception as e_bp:
+            logger.warning(f"[BacktestEngine] Active broker provider fetch note: {e_bp}")
 
-    # 2. Dynamic Strategy Loading & Indicator Computation
-    strat_inst = load_strategy_instance(clean_name)
-    effective_mdd = _resolve_effective_mdd(max_mdd, strat_inst)
-    eff_close_eod = resolve_strategy_close_eod(strat_inst, canon_sym, timeframe)
-    eod_hour = int(getattr(strat_inst, "eod_close_hour_utc", 21)) if strat_inst is not None else 21
-    daily_carry_bps = float(getattr(strat_inst, "daily_carry_bps", 0.0) or 0.0) if strat_inst is not None else 0.0
-    friction_override = getattr(strat_inst, "friction_override", None) if strat_inst is not None else None
-    price_prec = get_market_price_precision(canon_sym)
+        # 1b. Default Universal Feed (core.data auto-routes through registered historical feeds + cache)
+        if df_dynamic is None or df_dynamic.empty:
+            logger.info(f"[BacktestEngine] Single Source of Truth fetch for {canon_sym} ({timeframe}, count={needed_count}, days={days_req}) via core.data...")
+            try:
+                with data_manager.progress_context(_on_data_progress):
+                    df_dynamic = fetch_ohlcv(symbol=canon_sym, timeframe=timeframe, count=needed_count, period=period_str, use_cache=True)
+            except Exception as e_dyn:
+                logger.warning(f"[BacktestEngine] core.data fetch note: {e_dyn}, checking existing dataset on disk")
 
-    df_c = pd.read_csv(candles_file)
-    df_c = df_c.dropna(subset=['open', 'high', 'low', 'close'])
-    if 'timestamp' in df_c.columns:
-        df_c['timestamp'] = df_c['timestamp'].ffill().bfill().fillna(0).astype(np.int64)
-    df_c = df_c.reset_index(drop=True)
-    if len(df_c) < 50:
-        raise ValueError(f"[BacktestEngine] Candle dataset contains insufficient rows: {len(df_c)}")
+        if df_dynamic is not None and not df_dynamic.empty and (fetched_from_broker or not os.path.exists(candles_file)):
+            try:
+                df_dynamic_reset = df_dynamic.copy()
+                if not isinstance(df_dynamic_reset.index, pd.RangeIndex):
+                    df_dynamic_reset = df_dynamic_reset.reset_index(drop=True)
+                if "time" in df_dynamic_reset.columns and "timestamp" not in df_dynamic_reset.columns:
+                    df_dynamic_reset["timestamp"] = df_dynamic_reset["time"]
+                elif "timestamp" in df_dynamic_reset.columns and "time" not in df_dynamic_reset.columns:
+                    df_dynamic_reset["time"] = df_dynamic_reset["timestamp"]
+
+                save_src = data_source if fetched_from_broker else "data_tool_backtest"
+                data_manager._save_canonical_and_legacy(canon_sym, timeframe, df_dynamic_reset, legacy_path=candles_file, source=save_src)
+            except Exception as e_save:
+                logger.warning(f"[BacktestEngine] Dataset save note: {e_save}")
+
+        if not fetched_from_broker:
+            try:
+                cat_key = f"{data_manager.canonical_market_slug(canon_sym)}_{timeframe.lower().strip()}"
+                cat_entry = data_manager.get_market_catalog().get(cat_key, {})
+                if cat_entry.get("source"):
+                    data_source = str(cat_entry["source"])
+            except Exception:
+                pass
+
+        if not os.path.exists(candles_file):
+            raise FileNotFoundError(f"[BacktestEngine] Candle dataset file not found: {candles_file}")
+
+        # 2. Dynamic Strategy Loading & Indicator Computation
+        strat_inst = load_strategy_instance(clean_name)
+        effective_mdd = _resolve_effective_mdd(max_mdd, strat_inst)
+        eff_close_eod = resolve_strategy_close_eod(strat_inst, canon_sym, timeframe)
+        eod_hour = int(getattr(strat_inst, "eod_close_hour_utc", 21)) if strat_inst is not None else 21
+        daily_carry_bps = float(getattr(strat_inst, "daily_carry_bps", 0.0) or 0.0) if strat_inst is not None else 0.0
+        friction_override = getattr(strat_inst, "friction_override", None) if strat_inst is not None else None
+        price_prec = get_market_price_precision(canon_sym)
+
+        df_c = pd.read_csv(candles_file)
+        df_c = df_c.dropna(subset=['open', 'high', 'low', 'close'])
+        if 'timestamp' in df_c.columns:
+            df_c['timestamp'] = df_c['timestamp'].ffill().bfill().fillna(0).astype(np.int64)
+            df_c = df_c.sort_values('timestamp')
+        df_c = df_c.reset_index(drop=True)
+        if len(df_c) < 50:
+            raise ValueError(f"[BacktestEngine] Candle dataset contains insufficient rows: {len(df_c)}")
+
+        cutoff_time = (int(df_c['timestamp'].iloc[-1]) - int(days_req * 86400)) if (days and days > 0 and len(df_c) > 0 and 'timestamp' in df_c.columns) else 0
+        if cutoff_time > 0:
+            ge_idx = df_c.index[df_c['timestamp'] >= cutoff_time]
+            if len(ge_idx) > 0:
+                start_idx = max(0, int(ge_idx[0]) - 300)
+                df_eval = df_c.iloc[start_idx:].reset_index(drop=True)
+            else:
+                df_eval = df_c
+        else:
+            df_eval = df_c
+
+        _emit_bt_progress("computing_features", 70, f"Computing features ({len(df_eval):,} bars)...", {"source": data_source})
+
+        # Generate fresh features.csv atomically in-process using the evaluated window
+        try:
+            from core.indicators import compute_all_standard_features
+            if not df_eval.empty:
+                df_feat = compute_all_standard_features(df_eval)
+                tmp_feat = f"{features_file}.{os.getpid()}.tmp"
+                df_feat.to_csv(tmp_feat, index=False)
+                os.replace(tmp_feat, features_file)
+                logger.info(f"[BacktestEngine] Synchronized fresh feature set ({len(df_feat)} rows) to {features_file}")
+        except Exception as e_feat:
+            logger.warning(f"[BacktestEngine] Feature generation note: {e_feat}")
+
+        _emit_bt_progress("simulating", 80, f"Simulating {clean_name} across {len(df_eval):,} bars...", {"source": data_source})
+    except Exception as exc_prep:
+        _emit_bt_progress("error", 100, f"Backtest error: {exc_prep}")
+        raise
 
     # 3. Dynamic Simulation Execution via core.simulation
     trade_markers: List[Dict[str, Any]] = []
     trades_detail: List[Dict[str, Any]] = []
-    cutoff_time = (int(df_c['timestamp'].iloc[-1]) - int(days * 86400)) if (days and days > 0 and len(df_c) > 0 and 'timestamp' in df_c.columns) else 0
 
     if strat_inst and hasattr(strat_inst, "generate_signals"):
-        df_idx = df_c.copy()
+        contract = StrategyContract.from_strategy(strat_inst)
+        with data_manager.progress_context(_on_data_progress):
+            df_eval = enrich_market_dataframe(
+                df_eval,
+                canon_sym,
+                timeframe,
+                required=contract.requires_enrichment,
+                auto_sync=contract.requires_enrichment,
+                min_tier=contract.min_enrichment_tier,
+                days=days_req,
+            )
+
+        df_idx = df_eval.copy()
         df_idx['dt'] = pd.to_datetime(df_idx['timestamp'], unit='s', utc=True)
         df_idx = df_idx.set_index('dt')
         signals = strat_inst.generate_signals(df_idx)
 
-        contract = StrategyContract.from_strategy(strat_inst)
         target_acct_size = resolve_default_account_size(account_size)
         acct_size = float(getattr(strat_inst, "account_size", target_acct_size))
         risk_pct = contract.risk_pct_1r
@@ -434,7 +520,7 @@ def _run_real_backtest_impl(
     avg_friction_bps = float(np.mean([tr["friction_bps"] for tr in trades_detail])) if trades_detail else 0.0
 
     # Derive accurate dataset time period
-    time_period_info = _derive_dataset_time_period(df_c, trades_detail, days, timeframe)
+    time_period_info = _derive_dataset_time_period(df_eval, trades_detail, days_req, timeframe, data_source=data_source)
 
     # 6. Post-Trade Analytics via canonical core/analytics & core/regimes
     backtest_summary = compute_summary_metrics(
@@ -445,7 +531,7 @@ def _run_real_backtest_impl(
         mdd_99=real_mdd_99
     )
 
-    regime_map = classify_market_regimes(df_c)
+    regime_map = classify_market_regimes(df_eval)
     regime_breakdown = compute_regime_breakdown(trades_detail, regime_map)
     equity_curve = compute_equity_curve(trades_detail)
     all_pnls = [tr["pnl_pct"] for tr in trades_detail]
@@ -463,6 +549,7 @@ def _run_real_backtest_impl(
         "target_profile": thesis_props["target_profile"],
         "symbol": canon_sym,
         "timeframe": timeframe,
+        "data_source": data_source,
         "status": "ACTIVE_DEPLOYED" if save_as_active else curr_sys_state.get("status", "PREVIEW"),
         "backtest_summary": backtest_summary,
         "summary": backtest_summary,
@@ -480,8 +567,9 @@ def _run_real_backtest_impl(
     }
 
     # 7. Cynic Gate Matrix Verification
+    _emit_bt_progress("auditing_gates", 90, "Running 8 Institutional Cynic Stress Gates...", {"source": data_source})
     perturbed_matrix = compute_strategy_parameter_stability_matrix(
-        df_c=df_c,
+        df_c=df_eval,
         strat_inst=strat_inst,
         observed_sr=sharpe,
         symbol=canon_sym,
@@ -509,6 +597,7 @@ def _run_real_backtest_impl(
         "strategy": clean_name,
         "symbol": symbol,
         "timeframe": timeframe,
+        "data_source": data_source,
         "state": state,
         "candidate_returns": returns_arr.tolist(),
         "summary": backtest_summary,
@@ -536,6 +625,7 @@ def _run_real_backtest_impl(
     except Exception as e_reg:
         logger.warning(f"[BacktestEngine] Could not record backtest in strategy_registry: {e_reg}")
 
+    _emit_bt_progress("complete", 100, "Backtest & Cynic Audit complete.", {"source": data_source})
     return result
 
 

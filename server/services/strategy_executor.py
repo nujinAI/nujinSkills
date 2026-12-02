@@ -157,6 +157,16 @@ class StrategyEvaluator:
             curr_atr = float("nan")
 
             if hasattr(strat_inst, "generate_signals"):
+                from core.data import enrich_market_dataframe
+                strat_tf = getattr(strat_inst, "timeframe", "15m")
+                df = enrich_market_dataframe(
+                    df,
+                    symbol,
+                    strat_tf,
+                    required=contract.requires_enrichment,
+                    auto_sync=False,
+                    min_tier=contract.min_enrichment_tier,
+                )
                 intent, sig_df, last_sig = extract_latest_signal(strat_inst, df, price_prec=price_prec)
                 if intent is None or last_sig is None:
                     return None

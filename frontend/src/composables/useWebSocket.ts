@@ -52,6 +52,19 @@ export interface MarketTickPayload {
   is_bar_closed?: boolean;
 }
 
+export interface BacktestProgressPayload {
+  strategy: string;
+  symbol: string;
+  timeframe: string;
+  days: number;
+  stage: string;
+  pct: number;
+  completed?: number;
+  total?: number;
+  detail: string;
+  source?: string;
+}
+
 // Global Singleton State
 const isConnected = ref(false);
 const widgetsMap = ref<Record<string, WidgetData>>({});
@@ -64,6 +77,8 @@ const distributionAnalytics = ref<DistributionAnalytics | null>(null);
 const latestDiscoveredStrategy = ref<DiscoveredStrategyPayload | null>(null);
 const latestMarketTick = ref<MarketTickPayload | null>(null);
 const copilotMarkup = ref<any | null>(null);
+const backtestProgress = ref<BacktestProgressPayload | null>(null);
+const latestBacktestResult = ref<any | null>(null);
 
 let socket: WebSocket | null = null;
 let reconnectTimer: any = null;
@@ -222,6 +237,14 @@ const connect = () => {
             copilotMarkup.value = payload;
             break;
           }
+          case 'BACKTEST_PROGRESS': {
+            backtestProgress.value = payload;
+            break;
+          }
+          case 'BACKTEST_UPDATED': {
+            latestBacktestResult.value = payload;
+            break;
+          }
           default:
             break;
         }
@@ -268,5 +291,7 @@ export function useWebSocket() {
     latestDiscoveredStrategy,
     latestMarketTick,
     copilotMarkup,
+    backtestProgress,
+    latestBacktestResult,
   };
 }

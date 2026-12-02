@@ -30,7 +30,7 @@ import sys
 from typing import Any
 import pandas as pd
 
-_SKILLS_ROOT = "/home/christonomous/NujinAI/nujinSkills"
+_SKILLS_ROOT = os.environ.get("NUJINSKILLS_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 if _SKILLS_ROOT not in sys.path:
     sys.path.insert(0, _SKILLS_ROOT)
 

@@ -81,6 +81,7 @@ metadata:
    # Optional unbiased ML basis radar:
    python tools/scan_edge.py --symbol <SYMBOL> --tf <TF> --days <DAYS> --style <auto|scalp|day|swing|invest>
    ```
+   - *Installed Plugins:* Check `python tools/strategy_manager.py plugins`; if an installed plugin includes a `SKILL.md` (`plugins/*/SKILL.md`), read it before building plugin-powered strategies.
 3. **Author Strategy** in `strategies/<Name>.py` (or synthesize from scan via `python tools/build_strategy.py --name <Name> --from-scan-rank 1`).
 4. **Pre-Validate Strictly In-Sample (Zero-Lookahead + Sub-Era + 4-Layer Telemetry):**
    ```bash

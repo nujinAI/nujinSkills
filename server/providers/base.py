@@ -20,6 +20,7 @@ class BaseMarketDataProvider(abc.ABC):
         self.is_running = False
         self._tick_callbacks: Set[Callable[[Dict[str, Any]], Any]] = set()
         self._bar_callbacks: Set[Callable[[Dict[str, Any]], Any]] = set()
+        self._bar_enrichers: List[Callable[[Dict[str, Any], str, str], Dict[str, Any]]] = []
         self._latest_quote: Dict[str, Any] = {}
         self._candles: List[Dict[str, Any]] = []
 
@@ -57,6 +58,14 @@ class BaseMarketDataProvider(abc.ABC):
     def unsubscribe_bar(self, callback: Callable[[Dict[str, Any]], Any]) -> None:
         self._bar_callbacks.discard(callback)
 
+    def register_bar_enricher(self, enricher: Callable[[Dict[str, Any], str, str], Dict[str, Any]]) -> None:
+        """Register an enricher invoked on finalized bars before broadcasting/callbacks."""
+        if enricher not in self._bar_enrichers:
+            self._bar_enrichers.append(enricher)
+
+    def unregister_bar_enricher(self, enricher: Callable[[Dict[str, Any], str, str], Dict[str, Any]]) -> None:
+        self._bar_enrichers = [fn for fn in self._bar_enrichers if fn != enricher]
+
     async def _notify_tick(self, quote: Dict[str, Any]) -> None:
         self._latest_quote = quote
         # Broadcast real-time market tick to WebSocket clients if connected
@@ -93,6 +102,25 @@ class BaseMarketDataProvider(abc.ABC):
                     logger.error(f"[{self.symbol}] Tick callback error: {res}")
 
     async def _notify_bar(self, bar: Dict[str, Any]) -> None:
+        if self._bar_enrichers:
+            for enricher in list(self._bar_enrichers):
+                try:
+                    enriched = enricher(dict(bar), self.symbol, self.timeframe)
+                    if isinstance(enriched, dict):
+                        bar = enriched
+                except Exception as exc:
+                    logger.error(f"[{self.symbol}] Bar enricher error: {exc}")
+
+            bar_ts = int(bar.get("timestamp") or bar.get("time") or 0)
+            if bar_ts > 0 and self._candles:
+                for candle in reversed(self._candles[-5:]):
+                    c_ts = int(candle.get("timestamp") or candle.get("time") or 0)
+                    if c_ts == bar_ts:
+                        for k, v in bar.items():
+                            if k not in ("time", "timestamp", "open", "high", "low", "close", "volume"):
+                                candle[k] = v
+                        break
+
         # Broadcast finalized bar event
         try:
             from server.websocket import manager
@@ -318,6 +346,26 @@ class ProviderRegistry:
     Reuses existing provider instances when multiple strategies subscribe to the same asset/timeframe.
     """
     _providers: Dict[str, BaseMarketDataProvider] = {}
+    _provider_hooks: List[Callable[[BaseMarketDataProvider], None]] = []
+
+    @classmethod
+    def register_provider_hook(cls, hook_fn: Callable[[BaseMarketDataProvider], None]) -> None:
+        """Registers a hook invoked for every existing and future instantiated provider."""
+        if hook_fn not in cls._provider_hooks:
+            cls._provider_hooks.append(hook_fn)
+        for provider in list(cls._providers.values()):
+            try:
+                hook_fn(provider)
+            except Exception as exc:
+                logger.warning(f"[ProviderRegistry] Provider hook error: {exc}")
+
+    @classmethod
+    def _run_provider_hooks(cls, provider: BaseMarketDataProvider) -> None:
+        for hook_fn in list(cls._provider_hooks):
+            try:
+                hook_fn(provider)
+            except Exception as exc:
+                logger.warning(f"[ProviderRegistry] Provider hook error: {exc}")
 
     @classmethod
     def canonical_symbol(cls, symbol: str) -> str:
@@ -363,6 +411,7 @@ class ProviderRegistry:
                 bp = broker.get_market_data_provider(canon, timeframe)
                 if bp:
                     cls._providers[key] = bp
+                    cls._run_provider_hooks(bp)
                     return bp
         except Exception as e_bp:
             logger.debug(f"[ProviderRegistry] Broker provider query note: {e_bp}")
@@ -372,6 +421,7 @@ class ProviderRegistry:
         provider = TradingViewMarketDataProvider(symbol=canon, timeframe=timeframe)
 
         cls._providers[key] = provider
+        cls._run_provider_hooks(provider)
         return provider
 
     @classmethod

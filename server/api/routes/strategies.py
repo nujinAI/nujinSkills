@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from typing import Optional
@@ -63,6 +64,7 @@ async def select_and_run_strategy(req: SelectStrategyRequest):
             "strategy": clean_name,
             "symbol": symbol,
             "timeframe": timeframe,
+            "data_source": summary.get("data_source") or tp.get("data_source"),
             "summary": summary,
             "time_period": tp,
             "falsification_gates": gates,
@@ -76,7 +78,7 @@ async def select_and_run_strategy(req: SelectStrategyRequest):
         await manager.broadcast({"event_type": "BACKTEST_UPDATED", "payload": result})
         return result
 
-    result = run_real_backtest(req.strategy, save_as_active=False, days=req.days or 30)
+    result = await asyncio.to_thread(run_real_backtest, req.strategy, False, None, req.days or 30)
     await manager.broadcast({"event_type": "BACKTEST_UPDATED", "payload": result})
     return result
 
@@ -232,14 +234,14 @@ async def update_managed_strategy_status(req: UpdateStrategyStatusRequest):
 @router.post("/api/strategies/manage/run-backtest")
 async def run_managed_strategy_backtest(req: RunStrategyBacktestRequest):
     """Execute on-demand quantitative backtest for a strategy and update registry."""
-    result = run_real_backtest(
+    result = await asyncio.to_thread(
+        run_real_backtest,
         req.strategy,
-        save_as_active=False,
-        days=req.days or 30,
-        timeframe_override=req.timeframe,
-        account_size=req.account_size,
+        False,
+        req.timeframe,
+        req.days or 30,
+        req.account_size,
     )
-    strategy_registry.record_backtest(req.strategy, result, is_cron=False)
     all_strats = strategy_registry.get_all(sync=False)
     portfolio = strategy_registry.get_portfolio_summary()
     distribution = strategy_registry.get_distribution_analytics()
@@ -248,6 +250,7 @@ async def run_managed_strategy_backtest(req: RunStrategyBacktestRequest):
         "portfolio_summary": portfolio,
         "distribution_analytics": distribution,
     }
+    await manager.broadcast({"event_type": "BACKTEST_UPDATED", "payload": result})
     await manager.broadcast({"event_type": "STRATEGIES_UPDATED", "payload": payload})
     return {"status": "SUCCESS", "result": result, **payload}
 
