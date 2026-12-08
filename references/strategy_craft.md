@@ -1,48 +1,57 @@
-# Strategy Craft: 4-Layer Institutional Architecture & Professional Indicator Discipline
+# Strategy Craft: Universal Trading Primitives & Causal Discipline
 
-First-principles guide for engineering creative, reliable, out-of-sample consistent strategies across any asset, timeframe, or user request—**without predefined indicator recipes or canned templates**.
-
----
-
-## 1. Market Research First (Autonomous Thesis Selection)
-
-Never force a fixed playbook or blindly default to a single scanner when the user leaves the approach open. Research the target market strictly on the **66.7% In-Sample slice** first:
-- **Profile Microstructure:** Run `python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>` to inspect volatility (`ATR%`), friction-to-ATR feasibility (`min SL >= x*ATR`), return persistence (`Lag1 AC`, `VR(5)`, `Eff20`), regime mix, and peak UTC liquidity hours.
-- **Optional Anomaly Radar:** Run `tools/scan_edge.py` whenever you want an exploratory ML scan across the ~103-coordinate dimensionless basis grid—treat it as one research instrument, not a mandatory straitjacket.
-- **Select the Paradigm Empirically:** Let the asset's real dynamics and the user's constraints (horizon, drawdown, style) dictate whether momentum/breakout, mean-reversion/auction, liquidity/structure, volatility-expansion, or a hybrid thesis fits best.
+Simple, first-principles guide for turning market observations into testable causal strategies across any asset, timeframe, or style—without forced templates or artificial tool bans.
 
 ---
 
-## 2. The 4-Layer Institutional Architecture
+## 1. Measure the Market First (In-Sample Only)
 
-High-consistency strategies separate *why*, *where*, *when*, and *where you're wrong* into four functional layers. Adapt how each layer is built to the paradigm rather than forcing one dogma:
+Before choosing a thesis, measure the target market strictly on the **66.7% In-Sample slice**:
+```bash
+python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>
+```
+This reveals the instrument's real physics:
+- **Volatility & Friction Feasibility:** `ATR%` and the minimum stop distance needed to clear the $\le 10\%$ roundtrip friction floor.
+- **Return Behavior:** Does the asset persist/trend (`Lag1 AC > 0`, `VR(5) > 1`, higher `Eff20`) or snap back/mean-revert?
+- **Regime Mix & Liquidity Hours:** Bull/Bear/Ranging balance and active vs. dead UTC sessions.
 
-| Layer | Core Question | Functional Role (Paradigm-Adaptive Examples, Not Fixed Menus) |
-| :--- | :--- | :--- |
-| **1. Context** *(Regime & Permission)* | *Should this playbook run right now, and in which direction?* | Filters **when NOT to trade**. Higher-timeframe bias (causal MTF), volatility state (compression vs. expansion), market efficiency/persistence vs. balance, session liquidity windows, or cross-asset regime. |
-| **2. Location** *(Zone / Area of Value)* | *Where is asymmetric risk/reward physically located?* | Eliminates mid-range "no-man's-land" entries. Value/auction extremes (VWAP ± $\sigma$, statistical bands), structural liquidity pools (causal swings, session/range boundaries, imbalances), dynamic pullback value zones, or compression boxes. |
-| **3. Confirmation** *(Trigger / Participation)* | *What proves real supply/demand shift is occurring right now?* | Prevents catching falling knives or buying blind touches. Liquidity sweep-and-reclaim, absorption / effort-vs-result (volume vs. range), causal micro-structure displacement, squeeze/volatility release, or momentum turn/divergence **at the zone**. |
-| **4. Invalidation** *(Risk & Payoff Geometry)* | *What exact price falsifies the thesis, and where is logical payoff?* | Stop loss sits beyond the structural boundary of the zone/trigger (plus volatility buffer, clearing the $\le 10\%$ friction floor). Targets align to opposing structure, value equilibrium, empirical MFE plateau, or adaptive trails. |
-
-Every layer must earn its place empirically—if adding a filter hurts Sub-Era consistency or starves sample size without improving expectancy/drawdown, strip it out.
-
----
-
-## 3. Professional Indicator Discipline (Avoiding the Retail Trap)
-
-Indicators (`core/indicators.py` — TA-Lib, `ta`, causal MTF, VWAP, or custom vectorized math) are **fully permitted** whenever they serve the thesis cleanly, subject to five institutional rules:
-
-1. **No Standalone Lagging Oracles:** Never trigger trades solely on textbook crossings or static levels (`RSI < 30`, `EMA 9/21 cross`, `MACD cross`) detached from Context and Location.
-2. **Orthogonal Sensor Roles Only:** Assign every feature to a distinct informational dimension—*(a) Regime/Trend, (b) Volatility/Compression, (c) Location/Fair Value, (d) Momentum/Exhaustion Confirmation, (e) Participation/Volume Flow*. **Never stack collinear duplicates** (e.g., RSI + Stoch + CCI + MACD all measuring the same price derivative; pairwise $|\rho|$ should stay well below `0.85`).
-3. **Scale- & Volatility-Normalized (Stationary):** Express distances, slopes, and thresholds relative to ATR, rolling dispersion, z-scores, or percentile ranks—never raw price deltas or fixed pip offsets that break across volatility regimes.
-4. **100% Causal (Zero Lookahead):** Use shifted completed HTF bars, causal swings (`detect_swing_points(..., causal=True)`), and strictly backward-looking windows. Verify every creative strategy with `validate_hypothesis.py` prefix-invariance before touching Blind OOS.
-5. **Parsimony & Canonical Scales:** Keep tunable parameters minimal and thesis-justified. Use round/canonical scales and verify plateau robustness (Gate 2 $\pm 10\%$ stability) instead of hunting magic decimals (`RSI(13) < 28.4`).
+Let these empirical facts guide whether a trend/breakout, mean-reversion, range, or volatility thesis fits best.
 
 ---
 
-## 4. Creative Iteration Loop (Blind OOS Stays Locked Until Pre-Flight Passes)
+## 2. The 4 Universal Building Blocks of Trading
 
-1. **Research (IS Only):** Profile asset/TF (`validate_hypothesis.py --profile`) + optional `scan_edge.py`.
-2. **Architect & Code:** Write clean vectorized strategy in `zillionsAlpha/strategies/<Name>.py` (symlink to `strategies/`) using `core/` primitives or custom causal math.
-3. **In-Sample Pre-Flight:** Run `tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>` to verify **Zero Lookahead**, **Sub-Era Invariance**, **Friction Floor**, and **4-Layer Diagnostics** (Context bleed, fast stop-outs = weak Confirmation, winner giveback = Location/Geometry mismatch). Refine structurally until `READY_FOR_CYNIC_AUDIT`.
-4. **Blind OOS Falsification:** Run `tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>`. If any gate fails, diagnose strictly In-Sample via `tools/autopsy_strategy.py` and iterate autonomously until all 8 gates PASS.
+Every strategy—whether pure price action, classic indicators, orderflow, or math—is built from the same basic primitives. Use only the parts your thesis actually needs:
+
+| Primitive | Core Question | Simple Examples |
+|---|---|---|
+| **1. Market State (Regime)** | *What environment is the market in?* | Trending (bull/bear) vs. ranging; compressed (low vol) vs. expanding; active liquidity session vs. dead hours. |
+| **2. Levels & Reference Points** | *Where does price have a meaningful reference?* | Causal swing highs/lows (`detect_swing_points(..., causal=True)`), session/range boundaries, moving averages, VWAP, Bollinger/Keltner/Donchian bands, or volume nodes. |
+| **3. Behavior (The Event)** | *What is price actually doing at that state/level?* | Only two fundamental events exist: **Continuation / Breakout** (momentum carries through) or **Rejection / Reversal / Mean-Reversion** (failure and snap-back). |
+| **4. Invalidation & Payoff** | *Where is the idea wrong, and how do you exit?* | Structural or volatility-scaled stop loss clearing the $\le 10\%$ friction floor, plus a logical target (fixed R, opposing level, equilibrium/mean, or trailing exit). |
+
+Keep the thesis **parsimonious**: if a clean 2-part or 3-part rule works, do not bloat it with extra filters that starve sample size or add fragile degrees of freedom.
+
+---
+
+## 3. Freedom of Tools, Strictness of Causality
+
+You are free to express these primitives using **any** causal method that fits the thesis:
+- **Price & Structure:** Swing highs/lows, range breaks, candlestick expansion/rejection, session highs/lows.
+- **Classic / Retail Indicators (`core/indicators.py`):** Moving averages, RSI, MACD, Bollinger Bands, ATR, ADX, Donchian, Stochastics, VWAP—classic indicators work fine when paired with a sensible regime, clean stop geometry, and positive expectancy after costs.
+- **Orderflow / MTF / Cross-Asset:** Causal HTF alignment (`add_causal_mtf_features`), cross-asset RS/beta, or NujinPro orderflow suites when enabled.
+
+**Two non-negotiable rules apply to every strategy:**
+1. **100% Causal (Zero Lookahead):** Strictly backward-looking windows, shifted completed HTF bars, and causal swings. Never peek at future bars (`shift(-k)`) or full-sample statistics.
+2. **Scale-Normalized & Minimal Parameters:** Prefer ATR/z-score/percentile scaling over fixed pip offsets so the logic adapts across volatility regimes, and keep tunable parameters few and round (validated empirically by Gate 1 DSR and Gate 2 $\pm 10\%$ stability).
+
+Pillar 2 (**Blind OOS + the 8 Cynic Gates**) will ruthlessly eliminate curve-fits, fragile parameters, and cost-negative triggers—so Pillar 1 can stay simple, creative, and fast.
+
+---
+
+## 4. Simple Iteration Loop (Blind OOS Stays Locked Until Pre-Flight Passes)
+
+1. **Profile (IS Only):** `python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>`.
+2. **Code Thesis:** Author a clean vectorized strategy in `strategies/<Name>.py` (see [`strategy_interface.md`](strategy_interface.md)).
+3. **In-Sample Pre-Flight:** Run `python tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>` to verify **Zero Lookahead**, **5-Slice Sub-Era Invariance**, **Friction Floor**, and diagnostic telemetry.
+4. **Blind OOS Falsification:** Run `python tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>`. If any gate fails, diagnose strictly In-Sample via `tools/autopsy_strategy.py` and iterate on the underlying idea.

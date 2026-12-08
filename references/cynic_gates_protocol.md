@@ -11,7 +11,7 @@ The Cynic Audit evaluates all quantitative trading strategies against 8 adversar
 | **Gate 1** | **Deflated Sharpe Ratio (DSR)** | $\text{DSR} \ge 0.95$ (penalized for trial multiplicity and non-normality) | High Sharpe achieved by lucky sequence or excessive iterations; reject overfitted candidates. |
 | **Gate 2** | **Parameter Stability Surface** | No performance cliff ($> 30\%$ drop in Sharpe across neighboring $\pm 10\%$ parameter space) | Fragile parameters; use 2D MFE/MAE plateau centroid from `core/geometry_optimizer.py`. |
 | **Gate 3** | **Monte Carlo Stress** | $\text{MDD}_{99} \le 3.0\%$, Tail Ratio $\le 2.5$ across 1,000 reshuffled return distributions | Severe sequence risk or fat-tail losses; calibrate `risk_pct_1r` and SL/TP asymmetry via `geometry_optimizer.py`. |
-| **Gate 4** | **Combinatorial Purged CV (CPCV)** | Walk-Forward Out-of-Sample Sharpe retention $\ge 50\%$ | Regime overfitting; require 5-slice Sub-Era Invariance in `scan_edge.py` or apply `autopsy_strategy.py` filter. |
+| **Gate 4** | **Combinatorial Purged CV (CPCV)** | Walk-Forward Out-of-Sample Sharpe retention $\ge 50\%$ | Regime overfitting; require 5-slice Sub-Era Invariance in `validate_hypothesis.py` or apply `autopsy_strategy.py` filter. |
 | **Gate 5** | **Regime Survival** | Profitable or neutral across Bull, Bear, and Ranging slices | Strategy bleeds in specific market phases; use unsigned regime gates (`abs_ker_25`, `vol_ratio_5_30`) or directional alignment (`align`). |
 | **Gate 6** | **Microstructure Friction** | Survives realistic spread + commission; friction $\le 10\%$ of stop distance | Edge eaten up by transaction costs; lengthen holding period or increase stop distance (`sl_atr_mult`). |
 | **Gate 7** | **Noise Jitter Resilience** | $\ge 80\%$ Sharpe retention under randomized price jitter / quote perturbation | Micro-price dependence; strategy relies on sub-pip execution luck rather than structural edge. |
@@ -41,5 +41,5 @@ The Cynic Audit evaluates all quantitative trading strategies against 8 adversar
 ## 3. Strict Verdict Enforcement (Anti-Hallucination Law)
 
 1. **Zero Cherry-Picking:** An agent is **strictly forbidden** from presenting a strategy as "COMPLIANT", "READY", or "DEPLOYABLE" if the Cynic Audit overall verdict is `REJECTED`.
-2. **Zero Parameter Brute-Forcing:** Never manually guess decimal changes to `sl_atr_mult`, `tp_atr_mult`, or indicator periods. Refine the structural hypothesis via `tools/validate_hypothesis.py` and `tools/autopsy_strategy.py` (or `tools/scan_edge.py`).
+2. **Zero Parameter Brute-Forcing:** Never manually guess decimal changes to `sl_atr_mult`, `tp_atr_mult`, or indicator periods. Refine the structural hypothesis via `tools/validate_hypothesis.py` and `tools/autopsy_strategy.py`.
 3. **Forbidden Escape Hatch:** Agents are strictly forbidden from abandoning a user's objective to audit or report an unrelated pre-existing strategy.

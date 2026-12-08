@@ -1,52 +1,42 @@
-# 5-Phase Institutional Alpha Pipeline
+# 3-Pillar Alpha Pipeline
 
-Paradigm-agnostic pipeline for researching markets, engineering creative 4-layer strategies, pre-validating hypotheses strictly In-Sample, and stress-testing across unseen Blind Out-of-Sample data.
+Universal, paradigm-agnostic pipeline: **(1) Find & Formulate Edge → (2) Stress-Test & Falsify → (3) Execute & Monitor**.
 
 ---
 
 ```
-[ Phase 1: Mandate & In-Sample Market Research ]
-  -> Parse user constraints; profile asset microstructure (`validate_hypothesis.py --profile`)
-     and optionally run `scan_edge.py`. Choose style/approach empirically if unspecified.
+[ Pillar 1: Find & Formulate Edge (In-Sample Only: First 66.7% of Bars) ]
+  -> Parse mandate & risk budget; ingest authentic data; lock final 33.3% as Blind OOS.
+  -> Profile asset physics (`validate_hypothesis.py --profile`).
+  -> Form the simplest causal thesis from universal trading primitives (`references/strategy_craft.md`).
 
-[ Phase 2: Authentic Ingestion & Blind Out-of-Sample Isolation ]
-  -> Chronologically partition authentic candles: 66.7% In-Sample (research & iteration)
-     and 33.3% Blind Out-of-Sample (strictly locked until Phase 5).
+[ Pillar 2: Stress-Test & Falsify ]
+  -> IS Pre-Flight (`tools/validate_hypothesis.py --strategy`): Zero Lookahead, 5-Slice Sub-Era
+     Invariance, Friction Floor (<= 10% of SL), and diagnostics BEFORE touching Blind OOS.
+  -> Adversarial 8-Gate Cynic Audit (`tools/run_backtest_audit.py`) across IS + Blind OOS.
+  -> On rejection, diagnose strictly In-Sample via `tools/autopsy_strategy.py` and refine.
 
-[ Phase 3: Creative 4-Layer Architecture & Synthesis ]
-  -> Engineer Context -> Location (Zone) -> Confirmation -> Structural Invalidation using
-     any causal math/indicators/structure (see `references/strategy_craft.md`).
-
-[ Phase 4: In-Sample Hypothesis Pre-Validation (`tools/validate_hypothesis.py`) ]
-  -> Prove Zero Lookahead (prefix-invariance), 5-Slice Sub-Era Invariance, Friction Floor,
-     and healthy Context / Location / Confirmation diagnostics before touching Blind OOS.
-
-[ Phase 5: Adversarial 8-Gate Cynic Falsification & Autonomous Autopsy ]
-  -> Audit on IS + Blind OOS via `tools/run_backtest_audit.py`. On rejection, diagnose
-     strictly In-Sample with `tools/autopsy_strategy.py` and refine structurally.
+[ Pillar 3: Execute & Monitor ]
+  -> Hot-deploy to paper first -> promote with `NUJIN_LIVE_TRADING=1` -> monitor live telemetry.
 ```
 
 ---
 
-## Phase 1: Mandate & Market Research First
-- Parse user constraints (asset, horizon, drawdown, or explicit style/indicator domain) and derive dynamic risk budgets via `core.risk.parse_prompt_to_risk(...)`.
-- **When the user does not specify a style or thesis**, never blindly default to a single scanner or canned playbook: profile the asset's In-Sample microstructure (`tools/validate_hypothesis.py --profile`)—volatility, friction-to-ATR feasibility, return persistence/reversion, regime mix, and peak UTC hours—and optionally probe `tools/scan_edge.py` to select the highest-fit paradigm empirically.
+## Pillar 1: Measure, Lock Blind OOS & Formulate Simple Causal Thesis
+- **Parse Mandate & Risk Budget:** Extract user constraints (asset, horizon, drawdown, or requested style/indicators) and derive dynamic risk budgets via `core.risk.parse_prompt_to_risk(...)`.
+- **Authentic Ingestion & Inviolable 2/3 vs. 1/3 Split:** Ingest authentic candles matching the traded venue (Spot/CFD, Futures, Crypto, Equities). All profiling, research, and pre-validation occur strictly inside the first **66.7% In-Sample** segment. The final **33.3% Blind OOS** stays completely untouched until Pillar 2's audit.
+- **Profile Market Physics First:** Run `python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>` to inspect volatility (`ATR%`), friction-to-ATR feasibility, trend persistence vs. mean-reversion (`Lag1 AC`, `VR(5)`, `Eff20`), regime mix, and peak UTC hours.
+- **Build the Simplest Testable Thesis:** Combine only the basic trading primitives needed—**Market State (Regime)**, **Levels & Reference Points**, **Behavior (Continuation/Breakout vs. Rejection/Reversal)**, and **Invalidation & Payoff** (see [`references/strategy_craft.md`](strategy_craft.md)). Price action, classic/retail indicators, orderflow, or custom math are all valid as long as they are **100% causal**, **minimal**, and **sized via `risk_pct_1r`**.
 
-## Phase 2: Authentic Ingestion & Blind OOS Lock
-- Ingest authentic candles matching the traded venue (Spot/CFD, Futures, Crypto, Equities).
-- **Inviolable 2/3 vs. 1/3 Chronological Split:** All research, feature engineering, profiling, and pre-validation occur strictly inside the first **66.7% In-Sample** segment. The final **33.3% Blind OOS** stays untouched until Phase 5.
-
-## Phase 3: Creative 4-Layer Strategy Construction
-- Structure hypotheses around **Context → Location (Zone) → Confirmation → Structural Invalidation** (adapted creatively to the paradigm; see [`references/strategy_craft.md`](strategy_craft.md)).
-- Indicators are allowed when they fit the thesis, strictly as orthogonal, scale-normalized, causal state sensors—never standalone retail triggers or collinear stacks.
-- Keep tunable parameters minimal and thesis-justified; size exclusively via fractional equity risk (`risk_pct_1r`) with objective structural invalidation.
-
-## Phase 4: In-Sample Hypothesis Pre-Validation
-- Run `python tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>` strictly on the 66.7% In-Sample split:
+## Pillar 2: In-Sample Pre-Flight & 8-Gate Blind OOS Falsification
+- **In-Sample Pre-Flight (`tools/validate_hypothesis.py`):**
+  Run `python tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>` strictly on the 66.7% In-Sample split:
   - Must pass **Prefix-Invariance Causality** (zero lookahead).
-  - Verify positive net expectancy, **5-Slice Sub-Era Invariance**, **Friction Floor** ($\le 10\%$ of SL), and 4-layer diagnostics (no severe regime bleed, excessive 1–2 bar stop-outs, or invalid SL/TP geometry).
+  - Verify positive net expectancy, **5-Slice Sub-Era Invariance**, **Friction Floor** ($\le 10\%$ of SL), and diagnostic telemetry.
+- **Adversarial 8-Gate Cynic Audit (`tools/run_backtest_audit.py`):**
+  Run `python tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>` across In-Sample and unseen Blind OOS (see [`references/cynic_gates_protocol.md`](cynic_gates_protocol.md)).
+  - **Forbidden:** Brute-force parameter decimal sweeps or recycling old strategies.
+  - **Required:** Diagnose gate failures strictly In-Sample via `tools/autopsy_strategy.py`, refine the thesis or pivot asset/timeframe, re-validate In-Sample, and re-audit until all 8 gates `PASS`.
 
-## Phase 5: Adversarial 8-Gate Cynic Audit & Autonomous Iteration
-- Run `python tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>` across In-Sample and unseen Blind OOS (see [`references/cynic_gates_protocol.md`](cynic_gates_protocol.md)).
-- **Forbidden:** Brute-force parameter decimal sweeps or recycling old strategies.
-- **Required:** Diagnose gate failures strictly In-Sample via `tools/autopsy_strategy.py` (4-layer diagnostics + ML shallow-tree diagnosis), refine the failing structural layer or pivot thesis, re-validate In-Sample, and re-audit until all 8 gates PASS.
+## Pillar 3: Live Execution & Ongoing Monitoring
+- Deploy approved strategies to paper mode first, verify live signals, and promote to live only with `NUJIN_LIVE_TRADING=1` armed (see [`references/bot_operations.md`](bot_operations.md)).

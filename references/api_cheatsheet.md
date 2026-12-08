@@ -60,8 +60,6 @@ from core.indicators import (
 | Tool | Key Flags | Purpose |
 |---|---|---|
 | `tools/sync_market_data.py` | `--list-sources` \| `--status` \| `--symbol SYM --tf TF --days D [--source auto] [--resample-all]` | Backfill multi-year OHLCV & plugin caches via installed historical feeds |
-| `tools/validate_hypothesis.py` | `--profile --symbol SYM --tf TF --days D [--enrich]` \| `--strategy FILE --days D [--json]` | 10-line IS market profile OR IS zero-lookahead + Sub-Era + 4-layer pre-check |
-| `tools/scan_edge.py` | `--symbol SYM --tf TF --days D [--style auto\|scalp\|day\|swing\|invest] [--max-mdd F] [--top-k N]` | Optional ML anomaly & plateau scanner (writes `data/latest_edge_scan.json`) |
-| `tools/build_strategy.py` | `--name NAME --from-scan-rank K` *(or explicit `--primary-feature`, `--polarity`, `--q-low/high`, `--regime-*`, `--extra-filter-*`, `--sl-mult`, `--tp-mult`, `--risk-pct`)* | Synthesize strategy from `scan_edge.py` rank into `zillionsAlpha/strategies/` |
+| `tools/validate_hypothesis.py` | `--profile --symbol SYM --tf TF --days D [--enrich]` \| `--strategy FILE --days D [--json]` | 10-line IS market profile OR IS zero-lookahead + Sub-Era + diagnostic pre-check |
 | `tools/run_backtest_audit.py` | `--strategy FILE --days D [--max-mdd F] [--run-dir DIR] [--account-size N] [--save-state]` | Authoritative IS + Blind OOS 8-Gate Cynic Audit (writes `data/audit_report.json` or `<run-dir>/audit_report.json`) |
 | `tools/autopsy_strategy.py` | `--audit-json data/audit_report.json [--json]` | Strictly IS 4-layer failure + shallow-tree remediation report |
