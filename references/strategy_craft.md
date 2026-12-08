@@ -1,57 +1,108 @@
-# Strategy Craft: Universal Trading Primitives & Causal Discipline
+# Strategy Craft: Primitives, Risk Geometry & Code Contract
 
-Simple, first-principles guide for turning market observations into testable causal strategies across any asset, timeframe, or style—without forced templates or artificial tool bans.
+First-principles guide for Pillar 1: measuring the market In-Sample, formulating a simple causal thesis, sizing risk cleanly, and coding the strategy contract.
 
 ---
 
-## 1. Measure the Market First (In-Sample Only)
+## 1. The Scientific Law & In-Sample Profiling
 
-Before choosing a thesis, measure the target market strictly on the **66.7% In-Sample slice**:
+An edge exists if and only if a causal mechanism has a **non-random, sub-era invariant predictive relationship** with future outcomes that comfortably exceeds transaction friction:
+
+$$\text{Net Edge} = |\mathbb{E}[R_{t+h} \mid S_t]| - \text{Roundtrip Friction} > 0$$
+
+Before choosing a thesis, measure the target market strictly on the **66.7% In-Sample** slice (keeping the final **33.3% Blind OOS** locked):
+
 ```bash
 python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>
 ```
-This reveals the instrument's real physics:
-- **Volatility & Friction Feasibility:** `ATR%` and the minimum stop distance needed to clear the $\le 10\%$ roundtrip friction floor.
-- **Return Behavior:** Does the asset persist/trend (`Lag1 AC > 0`, `VR(5) > 1`, higher `Eff20`) or snap back/mean-revert?
-- **Regime Mix & Liquidity Hours:** Bull/Bear/Ranging balance and active vs. dead UTC sessions.
 
-Let these empirical facts guide whether a trend/breakout, mean-reversion, range, or volatility thesis fits best.
+This reveals:
+- **Volatility & Friction Feasibility:** `ATR14`, `ATR%`, roundtrip friction as `%` of `1x ATR`, and minimum stop distance required to clear the **10% friction floor**.
+- **Return Physics:** Lag-1 autocorrelation, 5-bar variance ratio, and 20-bar path efficiency (showing whether continuation/breakout or mean-reversion fits best).
+- **Regime Mix & Diurnal Profile:** Bull/Bear/Ranging balance and active vs. quiet UTC hours.
 
 ---
 
 ## 2. The 4 Universal Building Blocks of Trading
 
-Every strategy—whether pure price action, classic indicators, orderflow, or math—is built from the same basic primitives. Use only the parts your thesis actually needs:
+Every strategy—price action, classic indicators, orderflow, or custom math—combines only the primitives it actually needs:
 
-| Primitive | Core Question | Simple Examples |
+| Primitive | Core Question | Examples |
 |---|---|---|
-| **1. Market State (Regime)** | *What environment is the market in?* | Trending (bull/bear) vs. ranging; compressed (low vol) vs. expanding; active liquidity session vs. dead hours. |
-| **2. Levels & Reference Points** | *Where does price have a meaningful reference?* | Causal swing highs/lows (`detect_swing_points(..., causal=True)`), session/range boundaries, moving averages, VWAP, Bollinger/Keltner/Donchian bands, or volume nodes. |
-| **3. Behavior (The Event)** | *What is price actually doing at that state/level?* | Only two fundamental events exist: **Continuation / Breakout** (momentum carries through) or **Rejection / Reversal / Mean-Reversion** (failure and snap-back). |
-| **4. Invalidation & Payoff** | *Where is the idea wrong, and how do you exit?* | Structural or volatility-scaled stop loss clearing the $\le 10\%$ friction floor, plus a logical target (fixed R, opposing level, equilibrium/mean, or trailing exit). |
+| **1. Market State (Regime)** | *What environment is the market in?* | Trending (bull/bear) vs. ranging; compressed vs. expanding volatility; active liquidity session vs. dead hours. |
+| **2. Levels & Reference Points** | *Where does price have a meaningful reference?* | Causal swings (`detect_swing_points(..., causal=True)`), session/range boundaries, moving averages, VWAP, Bollinger/Keltner/Donchian bands, or volume nodes. |
+| **3. Behavior (The Event)** | *What is price doing at that state/level?* | **Continuation / Breakout** (momentum carries through) or **Rejection / Reversal / Mean-Reversion** (failure and snap-back). |
+| **4. Invalidation & Payoff** | *Where is the idea wrong, and how do you exit?* | Strategy-owned `stop_loss` (static, behind swing extremes, ATR, VWAP, Bollinger, etc.) clearing the $\le 10\%$ friction floor, plus fixed R target, opposing level, `dynamic_stop_loss = True`, or time/EOD exit. |
 
-Keep the thesis **parsimonious**: if a clean 2-part or 3-part rule works, do not bloat it with extra filters that starve sample size or add fragile degrees of freedom.
-
----
-
-## 3. Freedom of Tools, Strictness of Causality
-
-You are free to express these primitives using **any** causal method that fits the thesis:
-- **Price & Structure:** Swing highs/lows, range breaks, candlestick expansion/rejection, session highs/lows.
-- **Classic / Retail Indicators (`core/indicators.py`):** Moving averages, RSI, MACD, Bollinger Bands, ATR, ADX, Donchian, Stochastics, VWAP—classic indicators work fine when paired with a sensible regime, clean stop geometry, and positive expectancy after costs.
-- **Orderflow / MTF / Cross-Asset:** Causal HTF alignment (`add_causal_mtf_features`), cross-asset RS/beta, or NujinPro orderflow suites when enabled.
-
-**Two non-negotiable rules apply to every strategy:**
-1. **100% Causal (Zero Lookahead):** Strictly backward-looking windows, shifted completed HTF bars, and causal swings. Never peek at future bars (`shift(-k)`) or full-sample statistics.
-2. **Scale-Normalized & Minimal Parameters:** Prefer ATR/z-score/percentile scaling over fixed pip offsets so the logic adapts across volatility regimes, and keep tunable parameters few and round (validated empirically by Gate 1 DSR and Gate 2 $\pm 10\%$ stability).
-
-Pillar 2 (**Blind OOS + the 8 Cynic Gates**) will ruthlessly eliminate curve-fits, fragile parameters, and cost-negative triggers—so Pillar 1 can stay simple, creative, and fast.
+**Freedom of Tools, Strictness of Causality:** Classic/retail indicators (`core/indicators.py`), pure price structure, MTF (`add_causal_mtf_features`), and orderflow are all valid. Only two rules are non-negotiable:
+1. **100% Causal (Zero Lookahead):** Strictly backward-looking windows, shifted completed HTF bars, and causal swings.
+2. **Parsimonious & Scale-Normalized:** Express distances/thresholds in ATR, z-scores, or percentiles rather than fixed pips, and keep tunable parameters minimal.
 
 ---
 
-## 4. Simple Iteration Loop (Blind OOS Stays Locked Until Pre-Flight Passes)
+## 3. Execution Geometry, Dynamic 1R Risk & Portfolio Diversification
 
-1. **Profile (IS Only):** `python tools/validate_hypothesis.py --profile --symbol <SYM> --tf <TF> --days <DAYS>`.
-2. **Code Thesis:** Author a clean vectorized strategy in `strategies/<Name>.py` (see [`strategy_interface.md`](strategy_interface.md)).
-3. **In-Sample Pre-Flight:** Run `python tools/validate_hypothesis.py --strategy <Name>.py --days <DAYS>` to verify **Zero Lookahead**, **5-Slice Sub-Era Invariance**, **Friction Floor**, and diagnostic telemetry.
-4. **Blind OOS Falsification:** Run `python tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>`. If any gate fails, diagnose strictly In-Sample via `tools/autopsy_strategy.py` and iterate on the underlying idea.
+- **Normalized 1R Sizing (Zero Hardcoded Capital):**
+  $$\text{Dollar Risk} = \text{Balance} \times \text{risk\_pct\_1r}, \qquad \text{Units} = \frac{\text{Dollar Risk}}{|\text{Entry} - \text{Stop Loss}| \times \text{Contract Multiplier}}$$
+- **Friction Floor Hurdle:** Total roundtrip friction (spread + commission + slippage) must satisfy:
+  $$\text{Roundtrip Friction} \le 10\% \times |\text{Entry} - \text{Stop Loss}|$$
+- **Authentic Venue Reality:** Match session hours, spreads, swaps/funding, and tick structure to the traded instrument—never substitute proxy instruments without justification.
+- **Portfolio Thinking:** Instead of forcing one strategy to dominate every regime, combine 2–3 simple, orthogonal strategies (e.g. trend + mean-reversion across uncorrelated assets) and verify diversification via `tools/evaluate_portfolio.py --strategies S1.py S2.py`.
+
+---
+
+## 4. Strategy Code Contract & Optional Exit Mechanics
+
+A strategy file `strategies/<Name>.py` defines a single class `<Name>` declaring `symbol` and `timeframe`, `compute_indicators(df)`, and `generate_signals(df)` returning `entry_signal` (`1`, `-1`, `0`), `stop_loss`, and `target` (`0 < SL < close < TP` for longs; `0 < TP < close < SL` for shorts).
+
+### Optional Strategy-Owned Exit Mechanics (Class or `__init__`)
+Leave unset for standard static `SL`/`TP` brackets, or declare any of:
+- `dynamic_stop_loss` (`bool`, default `False`): **The strategy owns 100% of its stop-loss logic** (static, swing extreme, ATR, Bollinger, VWAP, breakeven, or anything else). When `True`, the strategy writes its desired causal `stop_loss` on every bar in `generate_signals(df)`, and both Backtest and Live identically ratchet the active stop via `ratchet_stop_loss(...)` at bar close (only tightening, never loosening).
+- `max_hold_bars` (`int`): Exit at market close after `N` bars held (`TIME_STOP`).
+- `close_eod` (`bool`) & `eod_close_hour_utc` (`int`, default `21`): Flatten open trades at end-of-day UTC (`EOD`).
+
+### Canonical Skeleton
+
+```python
+import os
+import sys
+from typing import Any
+import pandas as pd
+
+_SKILLS_ROOT = os.environ.get("NUJINSKILLS_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+if _SKILLS_ROOT not in sys.path:
+    sys.path.insert(0, _SKILLS_ROOT)
+
+
+class NewStrategyName:
+    symbol: str = "BTC/USDT"
+    timeframe: str = "15m"
+
+    # Optional causal exit mechanics (omit if not needed):
+    # dynamic_stop_loss: bool = False  # Set True if strategy updates signals["stop_loss"] each bar
+    # max_hold_bars: int = 24
+    # close_eod: bool = False
+
+    def __init__(self, risk_pct_1r: float = 0.0035, sl_atr_mult: float = 1.5, tp_atr_mult: float = 3.0, **kwargs: Any):
+        self.risk_pct_1r = float(risk_pct_1r)
+        self.sl_atr_mult = float(sl_atr_mult)
+        self.tp_atr_mult = float(tp_atr_mult)
+
+    def compute_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
+        data = df.copy()
+        if not isinstance(data.index, pd.DatetimeIndex):
+            data.index = pd.to_datetime(data.index, utc=True)
+        elif data.index.tz is None:
+            data.index = data.index.tz_localize("UTC")
+        else:
+            data.index = data.index.tz_convert("UTC")
+        return data
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        data = self.compute_indicators(df)
+        signals = pd.DataFrame(index=data.index)
+        signals["entry_signal"] = 0
+        signals["stop_loss"] = 0.0
+        signals["target"] = 0.0
+        return signals
+```

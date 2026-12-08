@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -9,8 +10,27 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from server.backtest_engine import run_real_backtest
 from server.cynic_gates import format_matrix, MAX_MDD_99
 
+
 def audit(strategy: str, save_state: bool, output_path: str, days: int = 30,
-          account_size: float = None, max_mdd: float = None, run_dir: str = None):
+          account_size: float = None, max_mdd: float = None, run_dir: str = None,
+          skip_preflight: bool = False, no_autopsy: bool = False):
+    tools_dir = os.path.dirname(os.path.abspath(__file__))
+
+    if not skip_preflight:
+        validate_script = os.path.join(tools_dir, "validate_hypothesis.py")
+        pre = subprocess.run(
+            [sys.executable, validate_script, "--strategy", strategy, "--days", str(days)],
+            capture_output=True,
+            text=True,
+        )
+        if pre.stdout:
+            print(pre.stdout.rstrip())
+        if pre.stderr:
+            print(pre.stderr.rstrip(), file=sys.stderr)
+        if pre.returncode != 0:
+            print("[BacktestAudit] ABORTED — In-Sample pre-flight failed (Blind OOS untouched).")
+            sys.exit(1)
+
     if run_dir:
         os.makedirs(run_dir, exist_ok=True)
         if output_path == "data/audit_report.json":
@@ -96,16 +116,33 @@ def audit(strategy: str, save_state: bool, output_path: str, days: int = 30,
     if save_state:
         print(f"[BacktestAudit] Strategy state written to data/state.json via StateManager")
 
+    verdict = str(gates.get("overall_verdict", "")).upper()
+    if verdict == "REJECTED" and not no_autopsy:
+        autopsy_script = os.path.join(tools_dir, "autopsy_strategy.py")
+        subprocess.run([sys.executable, autopsy_script, "--audit-json", output_path])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AI Strategy Backtest & Cynic Audit")
-    parser.add_argument("--strategy",     type=str, required=True,                       help="Strategy filename in strategies/ (required, no hardcoded defaults)")
-    parser.add_argument("--days",         type=int, default=30,                          help="Lookback period in days (e.g. 14, 30, 60, 90)")
-    parser.add_argument("--account-size", type=float, default=None,                      help="Optional account size override in $ (omit for normalized %% returns)")
-    parser.add_argument("--max-mdd",      type=float, default=None,                      help="Max Monte Carlo MDD99 threshold as decimal (e.g. 0.05 for 5%%; default 0.03)")
-    parser.add_argument("--run-dir",      type=str, default=None,                        help="Isolated per-run output directory to prevent concurrent audit collisions")
-    parser.add_argument("--save-state",   action="store_true", default=False,            help="Deploy as active strategy (writes data/state.json)")
-    parser.add_argument("--json-output",  default="data/audit_report.json",              help="Output JSON report path")
+    parser.add_argument("--strategy",       type=str, required=True,                       help="Strategy filename in strategies/ (required, no hardcoded defaults)")
+    parser.add_argument("--days",           type=int, default=30,                          help="Lookback period in days (e.g. 14, 30, 60, 90)")
+    parser.add_argument("--account-size",   type=float, default=None,                      help="Optional account size override in $ (omit for normalized %% returns)")
+    parser.add_argument("--max-mdd",        type=float, default=None,                      help="Max Monte Carlo MDD99 threshold as decimal (e.g. 0.05 for 5%%; default 0.03)")
+    parser.add_argument("--run-dir",        type=str, default=None,                        help="Isolated per-run output directory to prevent concurrent audit collisions")
+    parser.add_argument("--save-state",     action="store_true", default=False,            help="Deploy as active strategy (writes data/state.json)")
+    parser.add_argument("--json-output",    default="data/audit_report.json",              help="Output JSON report path")
+    parser.add_argument("--skip-preflight", action="store_true", default=False,            help="Skip automatic In-Sample pre-flight before Blind OOS audit")
+    parser.add_argument("--no-autopsy",     action="store_true", default=False,            help="Skip automatic In-Sample autopsy when verdict is REJECTED")
     args = parser.parse_args()
 
-    audit(args.strategy, args.save_state, args.json_output, days=args.days,
-          account_size=args.account_size, max_mdd=args.max_mdd, run_dir=args.run_dir)
+    audit(
+        args.strategy,
+        args.save_state,
+        args.json_output,
+        days=args.days,
+        account_size=args.account_size,
+        max_mdd=args.max_mdd,
+        run_dir=args.run_dir,
+        skip_preflight=args.skip_preflight,
+        no_autopsy=args.no_autopsy,
+    )

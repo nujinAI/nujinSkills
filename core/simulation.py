@@ -13,6 +13,7 @@ from core.execution_engine import (
     StrategyContract,
     evaluate_bar_exit,
     can_open_new_trade,
+    ratchet_stop_loss,
 )
 
 
@@ -53,6 +54,7 @@ def run_discrete_simulation(
     daily_carry_bps: float = 0.0,
     friction_override: Optional[Dict[str, float]] = None,
     min_hold_bars: Optional[int] = None,
+    dynamic_stop_loss: bool = False,
 ) -> Dict[str, Any]:
     """
     Simulates trades bar-by-bar against execution geometry with pessimistic resolution.
@@ -161,6 +163,10 @@ def run_discrete_simulation(
                     daily_losses += 1
 
                 current_position = None
+            elif dynamic_stop_loss:
+                tightened = ratchet_stop_loss(direction, pos['stop_loss'], float(sig_sl[i]), c)
+                if tightened is not None:
+                    pos['stop_loss'] = tightened
 
         # -------------------------------------------------------------
         # 2. Check Resting Pending Limit Order (if any and not in position)

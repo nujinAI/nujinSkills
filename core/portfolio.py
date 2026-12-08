@@ -150,6 +150,7 @@ def simulate_strategy_bar_returns(
                 eod_close_hour_utc=eod_hour,
                 daily_carry_bps=daily_carry_bps,
                 friction_override=friction_override,
+                dynamic_stop_loss=contract.dynamic_stop_loss,
             )
 
             for t in sim_res.get("trades", []):

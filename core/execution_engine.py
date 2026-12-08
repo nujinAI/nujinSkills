@@ -39,6 +39,7 @@ class StrategyContract:
     trailing_stop: bool = False
     trailing_stop_positive: float = 0.0002
     trailing_stop_positive_offset: float = 0.0003
+    dynamic_stop_loss: bool = False
     risk_pct_1r: float = 0.0035
     daily_carry_bps: float = 0.0
     friction_override: Optional[Dict[str, float]] = None
@@ -102,6 +103,7 @@ class StrategyContract:
         trailing_stop = bool(getattr(strat_inst, "trailing_stop", False))
         trailing_stop_positive = float(getattr(strat_inst, "trailing_stop_positive", 0.0002))
         trailing_stop_positive_offset = float(getattr(strat_inst, "trailing_stop_positive_offset", 0.0003))
+        dynamic_stop_loss = bool(getattr(strat_inst, "dynamic_stop_loss", False))
 
         # 6. Risk & friction
         risk_pct_1r = float(
@@ -125,6 +127,7 @@ class StrategyContract:
             trailing_stop=trailing_stop,
             trailing_stop_positive=trailing_stop_positive,
             trailing_stop_positive_offset=trailing_stop_positive_offset,
+            dynamic_stop_loss=dynamic_stop_loss,
             risk_pct_1r=risk_pct_1r,
             daily_carry_bps=daily_carry_bps,
             friction_override=friction_override,
@@ -154,6 +157,37 @@ class SignalIntent:
     order_type: str         # "MARKET" or "LIMIT"
     limit_price: Optional[float] = None
     limit_expiry_bars: Optional[int] = None
+
+
+def ratchet_stop_loss(
+    direction: int,
+    current_sl: float,
+    candidate_sl: Optional[float],
+    reference_price: float,
+) -> Optional[float]:
+    """
+    Canonical strategy-owned stop-loss ratchet shared by Backtest and Live.
+    Tightens current_sl toward candidate_sl only when finite, > 0, on the valid
+    side of reference_price, and strictly tighter than current_sl (never loosens).
+    """
+    if candidate_sl is None:
+        return None
+    try:
+        cand = float(candidate_sl)
+        curr = float(current_sl)
+        ref = float(reference_price)
+    except (TypeError, ValueError):
+        return None
+    if not (np.isfinite(cand) and np.isfinite(ref)) or cand <= 0 or ref <= 0:
+        return None
+
+    if direction == 1:
+        if cand < ref and cand > curr:
+            return cand
+    elif direction == -1:
+        if cand > ref and (curr <= 0 or cand < curr):
+            return cand
+    return None
 
 
 def evaluate_bar_exit(

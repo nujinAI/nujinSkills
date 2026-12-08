@@ -423,6 +423,7 @@ def _run_real_backtest_impl(
             daily_carry_bps=daily_carry_bps,
             friction_override=friction_override,
             min_hold_bars=min_hold_b,
+            dynamic_stop_loss=contract.dynamic_stop_loss,
         )
 
         for t in res_disc["trades"]:

@@ -1896,37 +1896,66 @@ class NativeStrategyRunner:
                 if sl == 0.0 or candidate_sl < sl:
                     new_sl = candidate_sl
 
-        # Dynamic Structural SL Ratchet: evaluate at most once per newly closed bar (never on every tick)
-        if strat_inst and hasattr(self, "provider") and self.provider and self._supports_structural_sl is not False:
+        # Strategy-Owned Dynamic SL Ratchet: evaluate at most once per newly closed bar (never on every tick)
+        if strat_inst and hasattr(self, "provider") and self.provider and (
+            contract.dynamic_stop_loss or self._supports_structural_sl is not False
+        ):
             try:
-                calc_fn = getattr(strat_inst, "compute_indicators", getattr(strat_inst, "populate_indicators", None))
-                if calc_fn and callable(calc_fn):
-                    candles = self.provider.get_candles(count=50)
-                    if candles:
-                        latest_bar_ts = int(candles[-1].get("timestamp") or candles[-1].get("time") or 0)
-                        if latest_bar_ts != self._last_struct_sl_bar_ts:
-                            self._last_struct_sl_bar_ts = latest_bar_ts
-                            df_c = pd.DataFrame(candles)
-                            if "time" in df_c.columns:
-                                df_c["dt"] = pd.to_datetime(df_c["time"], unit="s", utc=True)
-                            elif "timestamp" in df_c.columns:
-                                df_c["dt"] = pd.to_datetime(df_c["timestamp"], unit="s", utc=True)
-                            else:
-                                df_c["dt"] = pd.to_datetime(df_c.index, utc=True)
-                            df_c = df_c.set_index("dt")
-                            df_c = calc_fn(df_c)
-                            has_struct = ("structural_sl_long" in df_c.columns) or ("structural_sl_short" in df_c.columns)
-                            self._supports_structural_sl = has_struct
-                            if has_struct:
-                                last_c = df_c.iloc[-1]
-                                if is_long:
-                                    struct_sl = float(last_c.get("structural_sl_long", 0.0))
-                                    if struct_sl > 0 and struct_sl > sl and struct_sl < bid_price:
-                                        new_sl = max(new_sl or sl, round(struct_sl, price_prec))
-                                else:
-                                    struct_sl = float(last_c.get("structural_sl_short", 0.0))
-                                    if struct_sl > 0 and (sl == 0.0 or struct_sl < sl) and struct_sl > ask_price:
-                                        new_sl = min(new_sl or sl, round(struct_sl, price_prec))
+                candle_count = 300 if contract.dynamic_stop_loss else 50
+                candles = self.provider.get_candles(count=candle_count)
+                if candles:
+                    latest_bar_ts = int(candles[-1].get("timestamp") or candles[-1].get("time") or 0)
+                    if latest_bar_ts != self._last_struct_sl_bar_ts:
+                        self._last_struct_sl_bar_ts = latest_bar_ts
+                        df_c = pd.DataFrame(candles)
+                        if "time" in df_c.columns:
+                            df_c["dt"] = pd.to_datetime(df_c["time"], unit="s", utc=True)
+                        elif "timestamp" in df_c.columns:
+                            df_c["dt"] = pd.to_datetime(df_c["timestamp"], unit="s", utc=True)
+                        else:
+                            df_c["dt"] = pd.to_datetime(df_c.index, utc=True)
+                        df_c = df_c.set_index("dt")
+
+                        if contract.dynamic_stop_loss and hasattr(strat_inst, "generate_signals"):
+                            from core.execution_engine import ratchet_stop_loss
+                            if contract.requires_enrichment:
+                                from core.data import enrich_market_dataframe
+                                strat_tf = getattr(strat_inst, "timeframe", getattr(self, "timeframe", "15m"))
+                                df_c = enrich_market_dataframe(
+                                    df_c,
+                                    self.symbol,
+                                    strat_tf,
+                                    required=True,
+                                    auto_sync=False,
+                                    min_tier=contract.min_enrichment_tier,
+                                )
+                            sig_df = strat_inst.generate_signals(df_c)
+                            if sig_df is not None and not sig_df.empty and "stop_loss" in sig_df.columns:
+                                cand_sl = float(sig_df["stop_loss"].iloc[-1])
+                                live_ref = bid_price if is_long else ask_price
+                                tightened = ratchet_stop_loss(1 if is_long else -1, sl, cand_sl, live_ref)
+                                if tightened is not None:
+                                    rounded_sl = round(tightened, price_prec)
+                                    if is_long:
+                                        new_sl = max(new_sl or sl, rounded_sl)
+                                    else:
+                                        new_sl = rounded_sl if (new_sl is None and sl <= 0) else min(new_sl or sl, rounded_sl)
+                        else:
+                            calc_fn = getattr(strat_inst, "compute_indicators", getattr(strat_inst, "populate_indicators", None))
+                            if calc_fn and callable(calc_fn):
+                                df_c = calc_fn(df_c)
+                                has_struct = ("structural_sl_long" in df_c.columns) or ("structural_sl_short" in df_c.columns)
+                                self._supports_structural_sl = has_struct
+                                if has_struct:
+                                    last_c = df_c.iloc[-1]
+                                    if is_long:
+                                        struct_sl = float(last_c.get("structural_sl_long", 0.0))
+                                        if struct_sl > 0 and struct_sl > sl and struct_sl < bid_price:
+                                            new_sl = max(new_sl or sl, round(struct_sl, price_prec))
+                                    else:
+                                        struct_sl = float(last_c.get("structural_sl_short", 0.0))
+                                        if struct_sl > 0 and (sl == 0.0 or struct_sl < sl) and struct_sl > ask_price:
+                                            new_sl = min(new_sl or sl, round(struct_sl, price_prec))
             except Exception as e_struct:
                 logger.debug(f"[NativeStrategyRunner] Structural SL ratchet error: {e_struct}")
 

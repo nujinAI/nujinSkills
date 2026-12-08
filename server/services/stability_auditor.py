@@ -116,6 +116,7 @@ def compute_strategy_parameter_stability_matrix(
                             eod_close_hour_utc=eod_close_hour_utc,
                             daily_carry_bps=daily_carry_bps,
                             friction_override=friction_override,
+                            dynamic_stop_loss=copy_contract.dynamic_stop_loss,
                         )
                         rets = [t.pnl_dollars / test_acct_size for t in res["trades"]]
                         if len(rets) >= 5:
