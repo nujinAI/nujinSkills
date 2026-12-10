@@ -202,10 +202,10 @@ onMounted(() => {
 
   // Periodic safety sync (every 30s)
   syncInterval = setInterval(() => {
+    fetchRiskData();
     if (!isConnected.value) {
       pollStrategies();
       fetchSignals();
-      fetchRiskData();
     }
   }, 30000);
 });

@@ -15,12 +15,17 @@ Canonical behaviour under test (with a $5,000 account and default risk):
     buffer_required_usd = 2.5x single trade risk -> $75.00 (BUFFER_EXHAUSTED below)
 """
 
+import os
+import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from server.strategy_executor import NativeStrategyRunner
 from server.state_manager import signal_store
+from server.state.accounts_store import AccountsStore
 
 from _feed_stubs import live_feeds_stubbed
 
@@ -162,6 +167,121 @@ class TestDrawdownCircuitBreaker(unittest.TestCase):
         self.assertEqual(details["remaining_budget_usd"], 80.0)
         self.assertTrue(safe)
         self.assertEqual(reason, "OK")
+
+    def test_circuit_breaker_ignores_stale_broker_today_net_on_new_day(self):
+        """Stale broker today_net_usd from yesterday must not bleed into today's remaining budget."""
+        yesterday_key = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+        account = {
+            "id": "acc_1",
+            "broker_id": "custom_broker",
+            "is_active": True,
+            "initial_balance": BALANCE,
+            "balance": 4838.27,
+            "daily_baseline_date": yesterday_key,
+            "daily_baseline_balance": 4854.90,
+            "risk_profile": {"max_daily_drawdown_pct": 0.015, "max_total_drawdown_pct": 0.05},
+        }
+        accounts = MagicMock()
+        accounts.get_all_active_accounts.return_value = [account]
+        accounts.sync_daily_baseline.return_value = 4838.27
+
+        live_broker = MagicMock()
+        live_broker.broker_id = "custom_broker"
+        live_broker.is_connected = True
+        live_broker.get_account_info.return_value = {
+            "broker_id": "custom_broker",
+            "balance": 4838.27,
+            "equity": 4842.23,
+            "today_net_usd": -16.63,  # Stale from yesterday on broker server
+        }
+        broker_reg = MagicMock()
+        broker_reg.get_broker.return_value = live_broker
+
+        with patch("server.backtest_engine.load_strategy_instance", return_value=None), \
+             patch("server.strategy_executor.accounts_store", accounts), \
+             patch("server.strategy_executor.broker_registry", broker_reg), \
+             patch.object(signal_store, "get_all", return_value=[_closed_signal(-16.63, age_seconds=20 * 3600)]):
+            safe, reason, details = self.runner.check_drawdown_safety()
+
+        self.assertEqual(details["daily_baseline_balance"], 4838.27)
+        self.assertEqual(details["today_loss_usd"], 0.0)
+        self.assertEqual(details["today_realized_pnl_usd"], 0.0)
+        self.assertEqual(details["max_daily_loss_usd"], 75.0)
+        self.assertEqual(details["remaining_budget_usd"], 75.0)
+        self.assertEqual(details["broker_today_net_usd"], -16.63)
+        self.assertTrue(safe)
+        self.assertEqual(reason, "OK")
+        accounts.sync_daily_baseline.assert_called_once()
+
+    def test_circuit_breaker_tracks_same_day_manual_broker_loss_from_baseline(self):
+        """A manual or broker-fee loss on the current UTC day reduces remaining budget via daily_baseline_balance."""
+        today_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        account = {
+            "id": "acc_1",
+            "broker_id": "custom_broker",
+            "is_active": True,
+            "initial_balance": BALANCE,
+            "balance": 4818.27,
+            "daily_baseline_date": today_key,
+            "daily_baseline_balance": 4838.27,
+            "risk_profile": {
+                "max_daily_drawdown_pct": 0.015,
+                "max_total_drawdown_pct": 0.05,
+                "risk_per_trade_pct": 0.004,
+            },
+        }
+        accounts = MagicMock()
+        accounts.get_all_active_accounts.return_value = [account]
+
+        live_broker = MagicMock()
+        live_broker.broker_id = "custom_broker"
+        live_broker.is_connected = True
+        live_broker.get_account_info.return_value = {
+            "broker_id": "custom_broker",
+            "balance": 4818.27,
+            "equity": 4818.27,
+            "today_net_usd": -20.0,
+        }
+        broker_reg = MagicMock()
+        broker_reg.get_broker.return_value = live_broker
+
+        with patch("server.backtest_engine.load_strategy_instance", return_value=None), \
+             patch("server.strategy_executor.accounts_store", accounts), \
+             patch("server.strategy_executor.broker_registry", broker_reg), \
+             patch.object(signal_store, "get_all", return_value=[]):
+            safe, reason, details = self.runner.check_drawdown_safety()
+
+        self.assertEqual(details["daily_baseline_balance"], 4838.27)
+        self.assertEqual(details["today_loss_usd"], 20.0)
+        self.assertEqual(details["today_realized_pnl_usd"], -20.0)
+        self.assertEqual(details["remaining_budget_usd"], 55.0)
+        self.assertTrue(safe)
+        self.assertEqual(reason, "OK")
+
+    def test_accounts_store_sync_daily_baseline_rolls_over_on_new_day(self):
+        """AccountsStore.sync_daily_baseline preserves same-day baseline and resets atomically on a new day."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = AccountsStore(file_path=Path(tmpdir) / "accounts.json")
+            store._write_raw({
+                "accounts": [{
+                    "id": "acc_1",
+                    "broker_id": "custom_broker",
+                    "is_active": True,
+                    "initial_balance": 5000.0,
+                    "balance": 4854.90,
+                }]
+            })
+
+            b1 = store.sync_daily_baseline("custom_broker", "2026-12-09", 4854.90, account_id="acc_1")
+            self.assertEqual(b1, 4854.90)
+
+            # Calling again on the same day must NOT overwrite the start-of-day baseline
+            b1_again = store.sync_daily_baseline("custom_broker", "2026-12-09", 4838.27, account_id="acc_1")
+            self.assertEqual(b1_again, 4854.90)
+
+            # Rolling over to a new day refreshes the baseline to the new day's opening balance
+            b2 = store.sync_daily_baseline("custom_broker", "2026-12-10", 4838.27, account_id="acc_1")
+            self.assertEqual(b2, 4838.27)
 
 
 if __name__ == "__main__":

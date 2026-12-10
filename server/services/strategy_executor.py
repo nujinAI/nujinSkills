@@ -726,10 +726,53 @@ class NativeStrategyRunner:
                         if current_strat_clean and strat_name_sig == current_strat_clean:
                             strategy_today_losses_count += 1
 
-        # 4. Losses and budget calculation (authentic initial balance for total DD, live equity & broker daily PnL for daily DD)
+        # 4. Losses and budget calculation (authentic initial balance for total DD, UTC start-of-day balance baseline for daily DD)
         current_balance = broker_balance if (broker_balance and broker_balance > 0) else account_initial_balance
         current_equity = broker_equity if (broker_equity and broker_equity > 0) else max(0.0, current_balance + min(0.0, today_realized_usd))
         daily_ref_balance = max(current_balance, account_initial_balance)
+
+        daily_baseline_balance = None
+        broker_day_realized_usd = None
+        if broker_balance is not None and broker_balance > 0:
+            # Anchor daily realized PnL strictly to today's UTC start-of-day balance baseline.
+            # This guarantees daily PnL and remaining budget reset cleanly at 00:00 UTC
+            # even when a broker's own `todayNet` field uses a different timezone or rolling 24h window,
+            # while still capturing manual broker trades, fees, and slippage on the current UTC day.
+            stored_day = primary_acc.get("daily_baseline_date") if primary_acc else None
+            stored_bal = primary_acc.get("daily_baseline_balance") if primary_acc else None
+
+            if stored_day == today_utc_str and isinstance(stored_bal, (int, float)) and float(stored_bal) > 0:
+                daily_baseline_balance = round(float(stored_bal), 2)
+            else:
+                # New UTC day (or first run): establish start-of-day balance cleanly.
+                # If bot trades already closed today before a restart, subtract today's signal PnL
+                # so today's losses are preserved without leaking yesterday's realized PnL.
+                daily_baseline_balance = round(broker_balance - today_realized_usd, 2)
+                if daily_baseline_balance <= 0:
+                    daily_baseline_balance = round(broker_balance, 2)
+                if primary_acc is not None:
+                    primary_acc["daily_baseline_date"] = today_utc_str
+                    primary_acc["daily_baseline_balance"] = daily_baseline_balance
+                target_broker_id = (
+                    (prefetched_broker_info.get("broker_id") if isinstance(prefetched_broker_info, dict) else None)
+                    or (primary_acc.get("broker_id") if primary_acc else None)
+                    or ""
+                )
+                target_account_id = primary_acc.get("id") if primary_acc else None
+                if accounts_store and hasattr(accounts_store, "sync_daily_baseline") and (target_broker_id or target_account_id):
+                    try:
+                        persisted_baseline = accounts_store.sync_daily_baseline(
+                            broker_id=target_broker_id,
+                            day_key=today_utc_str,
+                            baseline_balance=daily_baseline_balance,
+                            account_id=target_account_id,
+                        )
+                        if isinstance(persisted_baseline, (int, float)) and float(persisted_baseline) > 0:
+                            daily_baseline_balance = round(float(persisted_baseline), 2)
+                    except Exception as e_bl:
+                        logger.debug(f"[DrawdownGuard] Daily baseline sync error: {e_bl}")
+
+            broker_day_realized_usd = round(broker_balance - daily_baseline_balance, 2)
 
         max_daily_loss_usd = round(daily_ref_balance * max_daily_dd_pct, 2)
         max_total_loss_usd = round(account_initial_balance * max_total_dd_pct, 2)
@@ -741,19 +784,23 @@ class NativeStrategyRunner:
             if (broker_balance and broker_balance > 0 and broker_equity and broker_equity > 0)
             else 0.0
         )
-        broker_daily_loss_usd = (abs(broker_today_net) if (broker_today_net is not None and broker_today_net < 0) else 0.0) + floating_loss_usd
+        broker_daily_loss_usd = (
+            abs(broker_day_realized_usd)
+            if (broker_day_realized_usd is not None and broker_day_realized_usd < 0)
+            else 0.0
+        ) + floating_loss_usd
         signals_daily_loss_usd = (abs(today_realized_usd) if today_realized_usd < 0 else 0.0) + floating_loss_usd
         today_loss_usd = round(max(broker_daily_loss_usd, signals_daily_loss_usd), 2)
         remaining_budget_usd = round(max(0.0, max_daily_loss_usd - today_loss_usd), 2)
 
         # Single-source-of-truth daily realized PnL: MUST match the exact basis driving today_loss_usd
-        # and remaining_budget_usd (prevents UI contradiction when broker server resets todayNet on a different timezone).
-        if broker_today_net is not None and broker_daily_loss_usd > signals_daily_loss_usd:
-            effective_today_realized_pnl = round(broker_today_net, 2)
+        # and remaining_budget_usd (anchored strictly to the UTC day start-of-day balance baseline).
+        if broker_day_realized_usd is not None and broker_daily_loss_usd > signals_daily_loss_usd:
+            effective_today_realized_pnl = round(broker_day_realized_usd, 2)
         elif today_losses_count > 0 or today_realized_usd != 0.0:
             effective_today_realized_pnl = round(today_realized_usd, 2)
-        elif broker_today_net is not None:
-            effective_today_realized_pnl = round(broker_today_net, 2)
+        elif broker_day_realized_usd is not None:
+            effective_today_realized_pnl = round(broker_day_realized_usd, 2)
         else:
             effective_today_realized_pnl = 0.0
 
@@ -764,6 +811,7 @@ class NativeStrategyRunner:
             "strategy": self.strategy_name,
             "day_key": today_utc_str,
             "initial_balance": account_initial_balance,
+            "daily_baseline_balance": daily_baseline_balance,
             "current_balance": current_balance,
             "current_equity": current_equity,
             "total_drawdown_usd": total_drawdown_usd,

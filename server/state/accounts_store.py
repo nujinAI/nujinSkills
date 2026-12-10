@@ -388,6 +388,37 @@ class AccountsStore:
                 self._write_raw(data)
             return updated
 
+    def sync_daily_baseline(
+        self,
+        broker_id: str,
+        day_key: str,
+        baseline_balance: float,
+        account_id: Optional[str] = None,
+    ) -> Optional[float]:
+        """Atomically get or initialize an account's UTC start-of-day balance baseline."""
+        new_base = round(float(baseline_balance), 2)
+        if not day_key or new_base <= 0:
+            return None
+        with self._lock:
+            data = self._read_raw()
+            for a in data.get("accounts", []):
+                if not a.get("is_active", True):
+                    continue
+                if account_id and a.get("id") != account_id:
+                    continue
+                if not account_id and a.get("broker_id") != broker_id:
+                    continue
+                existing_day = a.get("daily_baseline_date")
+                existing_bal = a.get("daily_baseline_balance")
+                if existing_day == day_key and isinstance(existing_bal, (int, float)) and float(existing_bal) > 0:
+                    return round(float(existing_bal), 2)
+                a["daily_baseline_date"] = day_key
+                a["daily_baseline_balance"] = new_base
+                a["updated_at"] = datetime.now(timezone.utc).isoformat()
+                self._write_raw(data)
+                return new_base
+            return None
+
     def toggle_account_active(self, account_id: str, telegram_user_id: int | str, is_active: Optional[bool] = None) -> bool:
         with self._lock:
             data = self._read_raw()
