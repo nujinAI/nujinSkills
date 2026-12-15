@@ -1204,3 +1204,9 @@ def sync_historical_data(
     if ext_meta is not None:
         report["extensions"] = ext_meta
     return report
+
+
+# Register built-in open-source multi-year OHLCV feeds (dukascopy, binance_deep, yfinance)
+from .historical_feeds import register_builtin_historical_feeds as _register_builtin_historical_feeds  # noqa: E402
+
+_register_builtin_historical_feeds()

@@ -253,6 +253,7 @@ def test_resolve_historical_feed_respects_supports_window_and_priority_for(
             return True
 
     try:
+        cd.HISTORICAL_FEED_REGISTRY.clear()
         cd.register_historical_feed("short_feed", _ShortWindowFeed())
         cd.register_historical_feed("deep_fallback", _DeepFallbackFeed())
 
@@ -367,3 +368,154 @@ def test_progress_context_captures_sync_events_and_restores_state(
     finally:
         cd.HISTORICAL_FEED_REGISTRY.clear()
         cd.HISTORICAL_FEED_REGISTRY.update(orig_registry)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Built-in Open-Source Multi-Year OHLCV Feeds (Dukascopy, BinanceDeep, YFinance)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _build_candle_bi5(records) -> bytes:
+    import lzma
+    import struct
+
+    buf = bytearray()
+    for offset_s, o, c, l, h, vol in records:
+        buf.extend(struct.pack(">IIIIIf", offset_s, o, c, l, h, vol))
+    return lzma.compress(bytes(buf))
+
+
+class _FakeHttpResponse:
+    def __init__(self, status_code: int = 200, content: bytes = b""):
+        self.status_code = status_code
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class _FakeHttpSession:
+    def __init__(self, routes: dict[str, _FakeHttpResponse]):
+        self.routes = routes
+        self.calls: list[str] = []
+
+    def get(self, url: str, timeout: float = 20.0):
+        self.calls.append(url)
+        if url in self.routes:
+            return self.routes[url]
+        for key, resp in self.routes.items():
+            if key in url:
+                return resp
+        return _FakeHttpResponse(status_code=404, content=b"")
+
+
+def test_builtin_opensource_feeds_registered_and_auto_routed() -> None:
+    names = {item["name"] for item in cd.list_historical_feeds(load_plugins=False)}
+    for expected in ("dukascopy", "binance_deep", "yfinance", "tradingview"):
+        assert expected in names
+
+    # Window-aware auto-routing without any external plugins
+    assert cd.resolve_historical_feed("OANDA:XAUUSD", "15m", source="auto", load_plugins=False, days=90).name == "dukascopy"
+    assert cd.resolve_historical_feed("BINANCE:BTCUSDT", "5m", source="auto", load_plugins=False, days=90).name == "binance_deep"
+    assert cd.resolve_historical_feed("CME_MINI:ES1!", "30m", source="auto", load_plugins=False, days=30).name == "yfinance"
+
+    es_90 = cd.resolve_historical_feed("CME_MINI:ES1!", "30m", source="auto", load_plugins=False, days=90)
+    assert es_90.name == "dukascopy"
+    assert es_90.allows_live_tail_stitch("CME_MINI:ES1!") is False
+
+
+def test_builtin_dukascopy_bi5_decoder_mid_merge_and_loud_errors(tmp_path: Path) -> None:
+    import datetime as dt
+    import lzma
+    import core.historical_feeds as hf
+
+    base_sec = int(dt.datetime(2026, 11, 25, tzinfo=dt.timezone.utc).timestamp())
+    bid_bi5 = _build_candle_bi5(
+        [
+            (0, 3500000, 3502000, 3499000, 3503000, 0.25),
+            (60, 3502000, 3502000, 3502000, 3502000, 0.0),  # flat filler -> skipped
+            (120, 3502000, 3504000, 3501000, 3505000, 0.30),
+        ]
+    )
+    ask_bi5 = _build_candle_bi5(
+        [
+            (0, 3500400, 3502400, 3499400, 3503400, 0.25),
+            (120, 3502400, 3504400, 3501400, 3505400, 0.30),
+        ]
+    )
+    bid_url = "https://datafeed.dukascopy.com/datafeed/XAUUSD/2026/10/25/BID_candles_min_1.bi5"
+    ask_url = "https://datafeed.dukascopy.com/datafeed/XAUUSD/2026/10/25/ASK_candles_min_1.bi5"
+    sess = _FakeHttpSession({bid_url: _FakeHttpResponse(200, bid_bi5), ask_url: _FakeHttpResponse(200, ask_bi5)})
+    fetcher = hf._PoliteHttpFetcher(min_interval_s=0.0, max_attempts=2, session_factory=lambda: sess)
+    adapter = hf.DukascopyCandleAdapter(cache_dir=tmp_path / "dcache", max_workers=1, fetcher=fetcher)
+
+    start_dt = dt.datetime(2026, 11, 25, 0, 0, tzinfo=dt.timezone.utc)
+    end_dt = dt.datetime(2026, 11, 25, 23, 59, tzinfo=dt.timezone.utc)
+    df = adapter.fetch("OANDA:XAUUSD", "1m", start_dt, end_dt, price_mode="mid")
+
+    assert len(df) == 2
+    assert int(df["timestamp"].iloc[0]) == base_sec
+    assert int(df["timestamp"].iloc[1]) == base_sec + 120
+    assert df["open"].iloc[0] == pytest.approx(3500.2)
+    assert df["high"].iloc[0] == pytest.approx(3503.2)
+    assert df["low"].iloc[0] == pytest.approx(3499.2)
+    assert df["close"].iloc[0] == pytest.approx(3502.2)
+
+    # Loud errors on plugin-only flags, corrupt payloads, unknown instruments, and HTTP 503 exhaustion
+    with pytest.raises(ValueError, match="from-ticks"):
+        adapter.fetch("OANDA:XAUUSD", "1m", start_dt, end_dt, from_ticks=True)
+    with pytest.raises(ValueError, match="with-orderflow"):
+        adapter.fetch("OANDA:XAUUSD", "1m", start_dt, end_dt, with_orderflow=True)
+    with pytest.raises(ValueError, match="Corrupt Dukascopy"):
+        hf.decode_dukascopy_candle_bi5(lzma.compress(b"12345"), base_sec, 1000.0)
+    with pytest.raises(ValueError, match="not mapped"):
+        hf.resolve_dukascopy_instrument("UNKNOWN:FOOBAR")
+
+    err_sess = _FakeHttpSession({"datafeed.dukascopy.com": _FakeHttpResponse(503, b"busy")})
+    err_fetcher = hf._PoliteHttpFetcher(min_interval_s=0.0, max_attempts=1, session_factory=lambda: err_sess)
+    with pytest.raises(RuntimeError, match="HTTP 503"):
+        err_fetcher.fetch_bytes("https://datafeed.dukascopy.com/test.bi5")
+
+
+def test_builtin_binance_deep_paginated_ohlcv_and_loud_orderflow_error() -> None:
+    import datetime as dt
+    import json
+    import core.historical_feeds as hf
+
+    t0 = int(dt.datetime(2026, 11, 25, 0, 0, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    payload = json.dumps(
+        [
+            [t0, "90000.0", "90100.0", "89900.0", "90050.0", "10.0", t0 + 59999, "900500.0", 25, "6.5", "0", "0"],
+            [t0 + 60000, "90050.0", "90200.0", "90000.0", "90150.0", "12.0", t0 + 119999, "1081800.0", 30, "7.0", "0", "0"],
+        ]
+    ).encode("utf-8")
+    sess = _FakeHttpSession({"api.binance.com/api/v3/klines": _FakeHttpResponse(200, payload)})
+    fetcher = hf._PoliteHttpFetcher(min_interval_s=0.0, max_attempts=2, session_factory=lambda: sess)
+    adapter = hf.BinanceDeepAdapter(fetcher=fetcher)
+
+    start_dt = dt.datetime(2026, 11, 25, 0, 0, tzinfo=dt.timezone.utc)
+    end_dt = dt.datetime(2026, 11, 25, 0, 5, tzinfo=dt.timezone.utc)
+    df = adapter.fetch("BINANCE:BTCUSDT", "1m", start_dt, end_dt)
+    assert len(df) == 2
+    assert df["close"].iloc[-1] == pytest.approx(90150.0)
+
+    with pytest.raises(ValueError, match="with-orderflow"):
+        adapter.fetch("BINANCE:BTCUSDT", "1m", start_dt, end_dt, with_orderflow=True)
+
+
+def test_builtin_yfinance_symbol_mapping_and_depth_guard() -> None:
+    import datetime as dt
+    import core.historical_feeds as hf
+
+    adapter = hf.YahooFinanceAdapter()
+    assert adapter.supports("CME_MINI:ES1!")
+    assert adapter.supports("AMEX:SPY")
+    assert adapter._resolve_yf_symbol("CME_MINI:ES1!") == "ES=F"
+    assert adapter._resolve_yf_symbol("NASDAQ:QQQ") == "QQQ"
+    assert adapter.supports_window("CME_MINI:ES1!", "15m", days=60) is True
+    assert adapter.supports_window("CME_MINI:ES1!", "15m", days=90) is False
+
+    start_dt = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    end_dt = dt.datetime(2026, 6, 1, tzinfo=dt.timezone.utc)
+    with pytest.raises(ValueError, match="caps '15m' history at 60 days"):
+        adapter.fetch("AMEX:SPY", "15m", start_dt, end_dt)

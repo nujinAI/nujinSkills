@@ -60,7 +60,7 @@ from core.indicators import (
 
 | Tool | Key Flags | Purpose |
 |---|---|---|
-| `tools/sync_market_data.py` | `--list-sources` \| `--status` \| `--symbol SYM --tf TF --days D [--source auto] [--resample-all]` | Backfill multi-year OHLCV & plugin caches via installed historical feeds |
+| `tools/sync_market_data.py` | `--list-sources` \| `--status` \| `--symbol SYM --tf TF --days D [--source auto] [--resample-all]` | Backfill multi-year OHLCV via built-in free feeds (`dukascopy`, `binance_deep`, `yfinance`, `tradingview`) & installed plugins |
 | `tools/validate_hypothesis.py` | `--profile --symbol SYM --tf TF --days D [--enrich]` \| `--strategy FILE --days D [--json]` | IS market profile OR IS zero-lookahead + Sub-Era + diagnostic pre-check |
 | `tools/run_backtest_audit.py` | `--strategy FILE --days D [--max-mdd F] [--run-dir DIR] [--account-size N] [--save-state] [--skip-preflight] [--no-autopsy]` | Fused Pillar 2 command: auto IS pre-flight + Blind OOS 8-Gate Cynic Audit + auto IS autopsy on `REJECTED` |
 | `tools/autopsy_strategy.py` | `--audit-json data/audit_report.json [--json]` | Standalone strictly IS diagnostic + shallow-tree remediation report |

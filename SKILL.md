@@ -72,7 +72,7 @@ Nujin operates as a strict 3-pillar system: **(1) Find & Formulate Edge → (2) 
 
 **NEVER read `core/*.py`, `tools/*.py`, `server/`, `tests/`, or raw `data/*.json` files (`audit_report.json`) during strategy work**—reading engine source blows up context and degrades reasoning focus. Use [`references/api_cheatsheet.md`](references/api_cheatsheet.md), `<tool> --help`, or a 1-line `python -c "import inspect..."` lookup instead:
 
-1. **Sync Multi-Year Market History (Optional Deep Backfill):**
+1. **Sync Multi-Year Market History (Built-In Free Backfill: `dukascopy`, `binance_deep`, `yfinance`, `tradingview`):**
    ```bash
    python tools/sync_market_data.py --list-sources
    python tools/sync_market_data.py --symbol <SYMBOL> --tf <TF> --days <DAYS> --source auto [--resample-all]
