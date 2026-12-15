@@ -4,9 +4,11 @@ First-principles guide for Pillar 1: understanding the user, studying real multi
 
 ---
 
-## 1. Persistent Context: Know the User & Know the Market (`.nujin/`)
+## 1. Isolated User Repo & Persistent Context (`.nujin/`)
 
-Great systematic strategies are **not** produced by blindly throwing cliché indicator rules at a backtester until one turns green. Over time, Nujin builds and maintains two gitignored local memory files under `.nujin/` so every research session compounds:
+**Keep `nujinSkills` Read-Only:** Never author user strategies, broker adapters, custom indicators, or personal notes inside the installed `nujinSkills` directory—otherwise future skill updates can conflict with or overwrite user work. Instead, keep all user-owned work in the user's own repository structured as a Nujin plugin (`plugin.json`, `strategies/`, optional `brokers/` & `indicators/`, and `.nujin/`). `nujinSkills` auto-discovers it from CWD (when `plugin.json` is present), `NUJIN_PLUGIN_PATHS`, or `plugins/` symlinks (see [`plugins/README.md`](../plugins/README.md)).
+
+Great systematic strategies are **not** produced by blindly throwing cliché indicator rules at a backtester until one turns green. Over time, Nujin builds and maintains two gitignored local memory files under `.nujin/` in the user's workspace so every research session compounds:
 
 ### 1.1 First-Run Trader Onboarding (`.nujin/trader_profile.md`)
 At the start of a new user relationship (whenever `.nujin/trader_profile.md` does not exist), conduct a brief, focused interview before proposing instruments or strategies, then save the answers to `.nujin/trader_profile.md` (and update it whenever the user's goals or constraints change):

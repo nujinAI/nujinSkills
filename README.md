@@ -59,12 +59,14 @@ Instead of blindly cycling through textbook indicator clichés ("try EMA cross �
 
 ## 💎 Core Principles & Invariants
 
-1. **Universal & Plugin-Extensible:** Pillar 1 stays completely agnostic across asset classes, timeframes, and signal styles (price action, 201 TA-Lib indicators in `core.indicators`, causal swings in `core.market_structure`, 103-coordinate basis in `core.feature_factory`, or external plugins).
-2. **Trade Management First:** Clean invalidation (`stop_loss`), optional bar-by-bar causal stop ratcheting (`dynamic_stop_loss = True`), time/EOD stops (`max_hold_bars`, `close_eod`), and fractional equity sizing (`risk_pct_1r`)—with zero hardcoded account balances or fixed lot sizes.
-3. **Strict Causality & Blind OOS Isolation:** Research and pre-validation occur exclusively on the first **66.7%** In-Sample slice. The final **33.3%** Blind OOS remains untouched until final audit.
-4. **Positive Net Expectancy ($\mathbb{E}[R] > 0$) After Realistic Friction:**
+1. **Isolated Plugin Architecture (Read-Only Engine):** Keep all of your strategies, custom broker integrations, indicators, and `.nujin/` memory in **your own separate repo** via the plugin interface (`plugin.json` + `strategies/` / `brokers/` / `indicators/`), auto-discovered from your working directory, `NUJIN_PLUGIN_PATHS`, or `plugins/` symlinks ([`plugins/README.md`](plugins/README.md))—so `nujinSkills` updates never overwrite or conflict with your work.
+2. **Universal & Extensible Alpha:** Pillar 1 stays completely agnostic across asset classes, timeframes, and signal styles (price action, 201 TA-Lib indicators in `core.indicators`, causal swings in `core.market_structure`, 103-coordinate basis in `core.feature_factory`, or external plugins).
+3. **Trade Management First:** Clean invalidation (`stop_loss`), optional bar-by-bar causal stop ratcheting (`dynamic_stop_loss = True`), time/EOD stops (`max_hold_bars`, `close_eod`), and fractional equity sizing (`risk_pct_1r`)—with zero hardcoded account balances or fixed lot sizes.
+4. **Strict Causality & Blind OOS Isolation:** Research and pre-validation occur exclusively on the first **66.7%** In-Sample slice. The final **33.3%** Blind OOS remains untouched until final audit.
+5. **Positive Net Expectancy ($\mathbb{E}[R] > 0$) After Realistic Friction:**
    $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0, \qquad \text{Friction} \le 10\% \times |\text{Entry} - \text{Stop Loss}|$$
-5. **Zero Silent Fallbacks & Verbatim Audit Transparency:** Missing/degraded data fails loudly, and every audit prints the full verbatim 8-Gate Cynic matrix and overall verdict.
+6. **Visual HTML Report Artifacts:** Automatically generates self-contained, institutional HTML reports for market analysis, edge research, backtest & 8-Gate audits, trade autopsies, portfolio evaluations, and live performance reviews ([`references/report_artifacts.md`](references/report_artifacts.md)).
+7. **Zero Silent Fallbacks & Verbatim Audit Transparency:** Missing/degraded data fails loudly, and every audit prints the full verbatim 8-Gate Cynic matrix and overall verdict.
 
 ---
 

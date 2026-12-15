@@ -36,7 +36,12 @@ Nujin operates as a strict 3-pillar systematic engine: **(1) Understand Trader &
    $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0$$
 4. **Pillar 3 — Execute & Monitor (Paper-First, Live Interlock & Verbatim Data):**
    Deploy approved strategies to paper mode first via `tools/bot_control.py`, enforce `NUJIN_LIVE_TRADING=1` for live entries, and never synthesize or hide degraded market data (see [`references/bot_operations.md`](references/bot_operations.md)).
-5. **Zero Hardcoded Capital, Zero Silent Fallbacks & Verbatim Audit Law (STRICTLY ENFORCED):**
+5. **Isolated User Plugin Repo (Keep `nujinSkills` Read-Only):**
+   - **Never modify `nujinSkills` core files** when building strategies, integrating brokers, adding custom indicators, or storing `.nujin/` memory.
+   - Keep all user-owned code in the user's own isolated repository structured as a Nujin plugin (`plugin.json`, `strategies/`, optional `brokers/`, `indicators/`, `engine/`, and `.nujin/`). `nujinSkills` auto-discovers it automatically when running from that repo (CWD with `plugin.json`), via `NUJIN_PLUGIN_PATHS`, or via a symlink in `plugins/` (see [`plugins/README.md`](plugins/README.md))—keeping future `nujinSkills` updates 100% conflict-free.
+6. **Visual HTML Report Artifacts (Always Show the Work):**
+   - For market analysis, edge research, strategy backtest & 8-Gate Cynic audits, trade autopsies, portfolio evaluations, and live/paper performance reviews, generate a **self-contained visual HTML report** populated strictly with real engine output (KPI cards, charts, tables, and verbatim verdicts)—presented via the host's native artifact viewer when available or saved to `.nujin/reports/<YYYY-MM-DD>_<slug>.html` in the user's workspace (see [`references/report_artifacts.md`](references/report_artifacts.md)).
+7. **Zero Hardcoded Capital, Zero Silent Fallbacks & Verbatim Audit Law (STRICTLY ENFORCED):**
    - Never hardcode account balances or fixed lot sizes. Never recycle old files to fulfill a prompt. If no viable edge exists on an asset/timeframe, report it honestly and adapt asset, timeframe, or thesis.
    - **Absolute Audit Transparency:** Print the raw, verbatim output block of `tools/run_backtest_audit.py` (exact 8-Gate Cynic matrix and overall VERDICT). Never cherry-pick gates or redact failures.
 
@@ -68,6 +73,7 @@ Nujin operates as a strict 3-pillar systematic engine: **(1) Understand Trader &
 | **Pillar 2: 8-Gate Cynic Audit & Autopsy Protocol** | [`references/cynic_audit.md`](references/cynic_audit.md) |
 | **Pillar 3: Live Bot Supervision & State Control** | [`references/bot_operations.md`](references/bot_operations.md) |
 | **Exact API Signatures, Engine Rules & CLI Flags** | [`references/api_cheatsheet.md`](references/api_cheatsheet.md) |
+| **Visual HTML Reports & Artifact Standards** | [`references/report_artifacts.md`](references/report_artifacts.md) |
 | **Chart Visual Protocol & Telemetry API** | [`references/chart_copilot_protocol.md`](references/chart_copilot_protocol.md) / [`references/telemetry_api.md`](references/telemetry_api.md) |
 
 ---

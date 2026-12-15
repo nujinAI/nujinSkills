@@ -79,19 +79,12 @@ def _fetch_is_slice(
 
 
 def _load_strategy_instance(strategy_arg: str):
-    if os.path.exists(strategy_arg):
-        path = os.path.abspath(strategy_arg)
-    else:
-        fname = strategy_arg if strategy_arg.endswith(".py") else f"{strategy_arg}.py"
-        candidates = [
-            os.path.join(PROJECT_ROOT, "strategies", fname),
-            os.path.join(PROJECT_ROOT, "..", "zillionsAlpha", "strategies", fname),
-            os.path.join(PROJECT_ROOT, "..", "nujinPro", "strategies", fname),
-        ]
-        path = next((p for p in candidates if os.path.exists(p)), "")
-        if not path:
-            print(f"[-] Strategy file not found: {strategy_arg}", file=sys.stderr)
-            sys.exit(1)
+    from server.plugin_loader import plugin_manager
+
+    path = plugin_manager.resolve_strategy_path(strategy_arg)
+    if not path or not os.path.isfile(path):
+        print(f"[-] Strategy file not found: {strategy_arg}", file=sys.stderr)
+        sys.exit(1)
 
     mod_name = os.path.splitext(os.path.basename(path))[0]
     spec = importlib.util.spec_from_file_location(mod_name, path)

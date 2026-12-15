@@ -23,9 +23,6 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _PARENT = os.path.abspath(os.path.join(_ROOT, ".."))
 if _PARENT not in sys.path:
     sys.path.insert(0, _PARENT)
-_ZILLIONS = os.path.join(_PARENT, "zillionsAlpha")
-if os.path.exists(_ZILLIONS) and _ZILLIONS not in sys.path:
-    sys.path.insert(0, _ZILLIONS)
 
 _CLASS_CACHE_LOCK = threading.RLock()
 _CLASS_CACHE: Dict[str, Tuple[int, int, int, type]] = {}
@@ -76,21 +73,27 @@ def _ensure_freqtrade_shim():
 
 def load_strategy_instance(strategy_name: str) -> Optional[Any]:
     """
-    Dynamically loads and instantiates a strategy class from core strategies/ or installed plugins.
+    Dynamically loads and instantiates a strategy class from a direct path,
+    core strategies/, or any active plugin (plugins/, NUJIN_PLUGIN_PATHS, CWD).
     Single Source of Truth: Executes the actual Python class implementing the strategy.
     """
     _ensure_freqtrade_shim()
-    clean_name = strategy_name.replace(".py", "")
-    strat_path = os.path.join(_ROOT, "strategies", f"{clean_name}.py")
+    strat_path = None
+    if os.path.isfile(strategy_name):
+        strat_path = os.path.abspath(strategy_name)
+        clean_name = os.path.splitext(os.path.basename(strat_path))[0]
+    else:
+        clean_name = os.path.basename(strategy_name).replace(".py", "")
+        candidate = os.path.join(_ROOT, "strategies", f"{clean_name}.py")
+        if os.path.isfile(candidate):
+            strat_path = candidate
+        elif plugin_manager:
+            resolved = plugin_manager.resolve_strategy_path(strategy_name)
+            if resolved and os.path.isfile(resolved):
+                strat_path = resolved
 
-    # If not in core, check plugin paths
-    if not os.path.exists(strat_path) and plugin_manager:
-        resolved = plugin_manager.resolve_strategy_path(clean_name)
-        if resolved and os.path.exists(resolved):
-            strat_path = resolved
-
-    if not os.path.exists(strat_path):
-        logger.warning(f"[StrategyLoader] Strategy file not found at {strat_path}")
+    if not strat_path or not os.path.isfile(strat_path):
+        logger.warning(f"[StrategyLoader] Strategy file not found for '{strategy_name}'")
         return None
 
     abs_path = os.path.abspath(strat_path)
@@ -138,7 +141,7 @@ def resolve_strategy_metadata(strategy_name: str, timeframe_override: Optional[s
     Resolves strategy metadata dynamically using data/strategies.json and data/state.json
     as the Single Source of Truth.
     """
-    clean_name = strategy_name.replace(".py", "")
+    clean_name = os.path.splitext(os.path.basename(strategy_name))[0]
 
     # 1. Query data/strategies.json via strategy_registry
     strat_record = strategy_registry.get(clean_name)

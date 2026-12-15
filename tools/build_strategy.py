@@ -4,7 +4,7 @@ tools/build_strategy.py - ML-Anomaly & Formula-Driven Quantitative Strategy Synt
 
 Translates verified conditional anomalies and MFE/MAE plateau geometries from
 `tools/scan_edge.py` (or remediation filters from `tools/autopsy_strategy.py`)
-into production-grade, <= 3-parameter strategy classes in `zillionsAlpha/strategies/`.
+into production-grade, <= 3-parameter strategy classes in your plugin's `strategies/` directory.
 
 Usage (Direct from scan_edge.py rank):
     python tools/build_strategy.py --name MicroSweepAlpha --from-scan-rank 1
