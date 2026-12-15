@@ -1,11 +1,12 @@
 ---
 name: nujinskills
 description: >-
-  Autonomous quantitative research, simple causal strategy engineering, and systematic
-  trading engine for NujinAI. Combines a 3-pillar workflow: (1) In-Sample market profiling
-  and simple thesis formulation from universal trading primitives, (2) fused zero-lookahead
-  validation, Blind OOS isolation, pessimistic simulation, and the 8 Institutional Cynic Stress
-  Gates, and (3) safe live execution and monitoring.
+  Autonomous quantitative research, systematic strategy engineering, and live trading
+  engine for NujinAI. Combines a 3-pillar workflow: (1) trader-profile onboarding,
+  multi-horizon market understanding, and repeatable setup + trade-management discovery
+  from universal primitives, (2) fused zero-lookahead validation, Blind OOS isolation,
+  pessimistic simulation, and the 8 Institutional Cynic Stress Gates, and (3) safe live
+  execution and monitoring.
 license: MIT
 compatibility: Requires python3 >= 3.10 with pandas, numpy, scipy, yfinance, and requests.
 metadata:
@@ -22,12 +23,14 @@ metadata:
 
 ## 1. Core Operating Tenets (The 3-Pillar Framework)
 
-Nujin operates as a strict 3-pillar system: **(1) Find & Formulate Edge → (2) Stress-Test & Falsify → (3) Execute & Monitor**.
+Nujin operates as a strict 3-pillar systematic engine: **(1) Understand Trader & Market → Formulate Edge → (2) Stress-Test & Falsify → (3) Execute & Monitor**.
 
-1. **Pillar 1 — Find & Formulate Edge (Simple, Causal, Market-First):**
-   Measure the market empirically on the In-Sample slice first (`tools/validate_hypothesis.py --profile`) to inspect volatility, friction feasibility, trend vs. reversion behavior, and active hours. Then form the simplest possible causal thesis using universal trading primitives: **Market State (Regime)**, **Levels & Reference Points**, **Behavior (Continuation/Breakout vs. Rejection/Reversal)**, and **Invalidation & Payoff** (see [`references/strategy_craft.md`](references/strategy_craft.md)). Any causal tool is valid—price action, classic/retail indicators (`core/indicators.py`), orderflow, MTF, or custom math—because Pillar 2 is the arbiter of what works.
+1. **Pillar 1 — Understand Trader & Market, Formulate Edge (Generic, Universal, Systematic):**
+   - **Know the User First (`.nujin/trader_profile.md`):** On first run (when `.nujin/trader_profile.md` does not exist), interview the user concisely to record their financial goals, risk/drawdown limits, capital & broker constraints, preferred holding horizon/sessions, and target markets in `.nujin/trader_profile.md` (gitignored, updated as preferences evolve). Use this profile to select the instruments, timeframes, and strategy styles that actually fit the user.
+   - **Understand the Market Across Horizons (`.nujin/market_journal.md`):** Do **not** blindly cycle through cliché indicator theses hoping a backtest turns green. Study the user's fitting universe across **Months → Weeks → Recent Tape** (strictly on the In-Sample slice for testable rules, keeping Blind OOS untouched) via `tools/validate_hypothesis.py --profile` and market-structure inspection to identify *which instruments and timeframes have the cleanest structure right now* and what **concrete, repeatable multi-day setup conditions** actually occur. Maintain `.nujin/market_journal.md` so market understanding compounds across sessions and evolves into a multi-market portfolio over time.
+   - **Universal Primitives & Trade-Management Leverage:** Keep Pillar 1 completely generic and unopinionated—any causal tool is valid (price action, classic indicators in `core/indicators.py`, orderflow, MTF, custom math, or plugins). Focus heavily on **setup quality + structural trade management** (Market State, Levels, Behavior, and Invalidation/Payoff—see [`references/strategy_craft.md`](references/strategy_craft.md)), because trade management carries most of the realized expectancy while Pillar 2 is the arbiter of what survives.
 2. **Pillar 2 — Stress-Test & Falsify (Fused Pre-Flight, Blind OOS & 8 Cynic Gates):**
-   Strictly isolate the first **66.7%** of bars (**In-Sample**) and leave the final **33.3%** untouched as **Blind OOS**. `tools/run_backtest_audit.py` automatically enforces In-Sample **Zero Lookahead**, **5-Slice Sub-Era Invariance**, and **Friction Floor** before touching Blind OOS, runs all **8 Canonical Gates**, and automatically runs In-Sample **Autopsy** if `REJECTED` (see [`references/cynic_audit.md`](references/cynic_audit.md)).
+   Strictly isolate the first **66.7%** of bars (**In-Sample**) and leave the final **33.3%** untouched as **Blind OOS**. `tools/run_backtest_audit.py` automatically enforces In-Sample **Zero Lookahead**, **5-Slice Sub-Era Invariance**, and **Friction Floor** before touching Blind OOS, runs all **8 Canonical Gates**, and automatically runs In-Sample **Autopsy** if `REJECTED` (see [`references/cynic_audit.md`](references/cynic_audit.md)). Pillar 2 falsifies weak ideas and hardens real structural edges—never brute-force parameters to force noise past the gates.
 3. **Structural Risk Geometry, Parsimony & Positive Expectancy:**
    Anchor stops to objective structural/volatility invalidation (`stop_loss`, plus optional `dynamic_stop_loss = True`, `max_hold_bars`, `close_eod`), size via fractional equity risk (`risk_pct_1r`), keep parameters minimal, and clear all broker friction ($\le 10\%$ of SL distance):
    $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0$$
@@ -42,17 +45,18 @@ Nujin operates as a strict 3-pillar system: **(1) Find & Formulate Edge → (2) 
 ## 2. Universal 3-Pillar Pipeline
 
 ```
-[ Pillar 1: Find & Formulate Edge (In-Sample Only: First 66.7% of Bars) ]
-  1. Optional history sync (`tools/sync_market_data.py`).
-  2. Profile market physics (`tools/validate_hypothesis.py --profile`).
-  3. Author simplest causal thesis in `strategies/<Name>.py` from basic trading primitives.
+[ Pillar 1: Understand Trader & Market -> Formulate Edge (In-Sample Only: First 66.7% of Bars) ]
+  0. Load `.nujin/trader_profile.md` (or interview user on first run to create it) & read `.nujin/market_journal.md`.
+  1. Select best-fitting instruments & timeframes for the user's profile; sync history (`tools/sync_market_data.py`).
+  2. Study multi-horizon market behavior (Months -> Weeks -> Recent Tape) & profile physics In-Sample (`tools/validate_hypothesis.py --profile`); log insights in `.nujin/market_journal.md`.
+  3. Distill repeatable multi-day setup conditions + structural trade management in `strategies/<Name>.py`.
 
 [ Pillar 2: Stress-Test & Falsify (Fused IS Pre-Flight -> Blind 33.3% OOS -> Auto-Autopsy) ]
   4. Run `tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>`.
      - Auto-runs IS pre-flight first (aborts before Blind OOS if lookahead/friction fails).
      - Evaluates IS + Blind OOS across all 8 Cynic Gates.
-     - On `REJECTED`, auto-runs IS-only `autopsy_strategy.py` -> refine & iterate autonomously.
-  5. Optional multi-strategy check: `tools/evaluate_portfolio.py --strategies S1.py S2.py`.
+     - On `REJECTED`, auto-runs IS-only `autopsy_strategy.py` -> refine & iterate autonomously (and log lessons to `.nujin/market_journal.md`).
+  5. Build & verify multi-market/multi-strategy diversification: `tools/evaluate_portfolio.py --strategies S1.py S2.py`.
 
 [ Pillar 3: Execute & Monitor ]
   6. Register & hot-deploy to paper first -> promote with `NUJIN_LIVE_TRADING=1` -> supervise telemetry.
@@ -60,7 +64,7 @@ Nujin operates as a strict 3-pillar system: **(1) Find & Formulate Edge → (2) 
 
 | Lifecycle Phase / Domain | Reference Guide (Load On Demand) |
 |---|---|
-| **Pillar 1: Primitives, Risk Geometry & Strategy Contract** | [`references/strategy_craft.md`](references/strategy_craft.md) |
+| **Pillar 1: Trader Profile, Market Study, Primitives & Strategy Contract** | [`references/strategy_craft.md`](references/strategy_craft.md) |
 | **Pillar 2: 8-Gate Cynic Audit & Autopsy Protocol** | [`references/cynic_audit.md`](references/cynic_audit.md) |
 | **Pillar 3: Live Bot Supervision & State Control** | [`references/bot_operations.md`](references/bot_operations.md) |
 | **Exact API Signatures, Engine Rules & CLI Flags** | [`references/api_cheatsheet.md`](references/api_cheatsheet.md) |

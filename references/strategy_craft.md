@@ -1,10 +1,42 @@
-# Strategy Craft: Primitives, Risk Geometry & Code Contract
+# Strategy Craft: Trader Profile, Market Study, Primitives & Code Contract
 
-First-principles guide for Pillar 1: measuring the market In-Sample, formulating a simple causal thesis, sizing risk cleanly, and coding the strategy contract.
+First-principles guide for Pillar 1: understanding the user, studying real multi-horizon market behavior, distilling repeatable systematic setup conditions + trade management, sizing risk cleanly, and coding the strategy contract.
 
 ---
 
-## 1. The Scientific Law & In-Sample Profiling
+## 1. Persistent Context: Know the User & Know the Market (`.nujin/`)
+
+Great systematic strategies are **not** produced by blindly throwing cliché indicator rules at a backtester until one turns green. Over time, Nujin builds and maintains two gitignored local memory files under `.nujin/` so every research session compounds:
+
+### 1.1 First-Run Trader Onboarding (`.nujin/trader_profile.md`)
+At the start of a new user relationship (whenever `.nujin/trader_profile.md` does not exist), conduct a brief, focused interview before proposing instruments or strategies, then save the answers to `.nujin/trader_profile.md` (and update it whenever the user's goals or constraints change):
+
+1. **Financial Goal & Horizon:** Steady cashflow/income, long-term compounding, or specific account-growth/challenge targets.
+2. **Risk & Drawdown Comfort:** Target risk per trade (`risk_pct_1r`), max acceptable drawdown, and tolerance for losing streaks.
+3. **Capital, Broker & Venue Reality:** Account currency, broker/exchange, fee/spread structure, leverage/margin rules, and tradable asset classes (FX, metals, indices, crypto, equities).
+4. **Timeframe, Sessions & Constraints:** Preferred holding style (intraday, swing, multi-day), overnight/weekend hold rules, active timezone/sessions, and trade frequency preference.
+5. **Candidate Universe:** Initial instruments and timeframes that fit the above—with explicit freedom to adapt as empirical market studies reveal cleaner opportunities.
+
+```markdown
+# Trader Profile
+- **Goal & Horizon:** <e.g. steady compounding / low-DD systematic income>
+- **Risk Budget:** <e.g. 0.25%–0.5% per trade, max DD <= 5%>
+- **Venue & Friction:** <broker/exchange, asset classes, spread/commission notes>
+- **Style & Constraints:** <intraday vs swing, overnight/weekend rules, active sessions>
+- **Priority Universe:** <best-fitting symbols & timeframes; updated as research evolves>
+```
+
+### 1.2 Multi-Horizon Market Understanding & Living Journal (`.nujin/market_journal.md`)
+Before authoring a strategy, study the user's candidate universe across **three horizons**—always keeping the backtest's final **33.3% Blind OOS** completely untouched when formulating testable rules:
+
+1. **Months (Macro & Structural Regime):** Is the instrument structurally trending, mean-reverting, or trapped in dead chop? What is the dominant volatility regime?
+2. **Weeks (Active Structure & Timeframe Fit):** Which instruments and timeframes currently offer the cleanest signal-to-noise and comfortably clear the $\le 10\%$ friction floor? (Profile candidates via `tools/validate_hypothesis.py --profile`.)
+3. **Recent Tape → Multi-Day Repeatability (Anti-Cliché Rule):** Ask *"What concrete setup conditions are actually working in this market, and where do those exact conditions repeat across multiple days, weeks, and months?"* Distill **high-quality, observable setup conditions** grounded in real market behavior—not recycled textbook clichés (e.g., generic RSI overbought/oversold or blind MA crossovers).
+4. **Compound Knowledge & Portfolio Evolution:** Record key market observations, active regimes, tested hypotheses, failure reasons (from IS autopsy), and approved strategies in `.nujin/market_journal.md`. Over time, build a **multi-strategy, multi-market portfolio** aligned with `.nujin/trader_profile.md`, shifting focus whenever another instrument or timeframe offers a superior structural fit.
+
+---
+
+## 2. The Scientific Law & In-Sample Profiling
 
 An edge exists if and only if a causal mechanism has a **non-random, sub-era invariant predictive relationship** with future outcomes that comfortably exceeds transaction friction:
 
@@ -23,16 +55,16 @@ This reveals:
 
 ---
 
-## 2. The 4 Universal Building Blocks of Trading
+## 3. The 4 Universal Building Blocks of Trading
 
-Every strategy—price action, classic indicators, orderflow, or custom math—combines only the primitives it actually needs:
+Every systematic strategy—price action, classic indicators, orderflow, or custom math—combines only the primitives it actually needs. **Trade management (Primitive 4) carries most of the realized expectancy**: clean invalidation, payoff asymmetry, dynamic stop ratcheting, and time/session discipline often separate a durable edge from noise far more than the entry trigger alone.
 
 | Primitive | Core Question | Examples |
 |---|---|---|
 | **1. Market State (Regime)** | *What environment is the market in?* | Trending (bull/bear) vs. ranging; compressed vs. expanding volatility; active liquidity session vs. dead hours. |
 | **2. Levels & Reference Points** | *Where does price have a meaningful reference?* | Causal swings (`detect_swing_points(..., causal=True)`), session/range boundaries, moving averages, VWAP, Bollinger/Keltner/Donchian bands, or volume nodes. |
 | **3. Behavior (The Event)** | *What is price doing at that state/level?* | **Continuation / Breakout** (momentum carries through) or **Rejection / Reversal / Mean-Reversion** (failure and snap-back). |
-| **4. Invalidation & Payoff** | *Where is the idea wrong, and how do you exit?* | Strategy-owned `stop_loss` (static, behind swing extremes, ATR, VWAP, Bollinger, etc.) clearing the $\le 10\%$ friction floor, plus fixed R target, opposing level, `dynamic_stop_loss = True`, or time/EOD exit. |
+| **4. Invalidation & Trade Management** | *Where is the idea wrong, and how is the trade managed to exit?* | Strategy-owned `stop_loss` (static, behind swing extremes, ATR, VWAP, Bollinger, etc.) clearing the $\le 10\%$ friction floor, plus fixed R target, opposing level, `dynamic_stop_loss = True` (breakeven/trailing), or `max_hold_bars` / `close_eod`. |
 
 **Freedom of Tools, Strictness of Causality:** Classic/retail indicators (`core/indicators.py`), pure price structure, MTF (`add_causal_mtf_features`), and orderflow are all valid. Only two rules are non-negotiable:
 1. **100% Causal (Zero Lookahead):** Strictly backward-looking windows, shifted completed HTF bars, and causal swings.
@@ -40,7 +72,7 @@ Every strategy—price action, classic indicators, orderflow, or custom math—c
 
 ---
 
-## 3. Execution Geometry, Dynamic 1R Risk & Portfolio Diversification
+## 4. Execution Geometry, Dynamic 1R Risk & Portfolio Diversification
 
 - **Normalized 1R Sizing (Zero Hardcoded Capital):**
   $$\text{Dollar Risk} = \text{Balance} \times \text{risk\_pct\_1r}, \qquad \text{Units} = \frac{\text{Dollar Risk}}{|\text{Entry} - \text{Stop Loss}| \times \text{Contract Multiplier}}$$
@@ -51,7 +83,7 @@ Every strategy—price action, classic indicators, orderflow, or custom math—c
 
 ---
 
-## 4. Strategy Code Contract & Optional Exit Mechanics
+## 5. Strategy Code Contract & Optional Exit Mechanics
 
 A strategy file `strategies/<Name>.py` defines a single class `<Name>` declaring `symbol` and `timeframe`, `compute_indicators(df)`, and `generate_signals(df)` returning `entry_signal` (`1`, `-1`, `0`), `stop_loss`, and `target` (`0 < SL < close < TP` for longs; `0 < TP < close < SL` for shorts).
 

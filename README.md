@@ -1,14 +1,13 @@
-# ⚡ NujinSkill — Universal Quantitative Trading Engine as a Agent Skill
+# ⚡ nujinSkills — Universal Quantitative Trading Engine as an AI Agent Skill
 
 [![System: NujinAI](https://img.shields.io/badge/System-NujinAI-blue.svg)](SKILL.md)
-[![Quant Protocol](https://img.shields.io/badge/Methodology-Pure%20Mathematical%20Basis-emerald.svg)](references/alpha_pipeline.md)
-[![ML Discovery](https://img.shields.io/badge/ML%20Discovery-130--Coord%20Basis%20%2B%20Sub--Era%20Invariance-cyan.svg)](references/edge_discovery.md)
-[![Audit: 8--Gate Cynic](https://img.shields.io/badge/Audit-8--Gate%20Cynic%20%7C%20R%C2%B2%20%E2%89%A5%200.85-amber.svg)](references/cynic_gates_protocol.md)
+[![Pillar 1: Strategy Craft](https://img.shields.io/badge/Pillar%201-Trader%20%26%20Market%20Edge-emerald.svg)](references/strategy_craft.md)
+[![Pillar 2: 8-Gate Cynic](https://img.shields.io/badge/Pillar%202-8--Gate%20Cynic%20Audit-amber.svg)](references/cynic_audit.md)
+[![Pillar 3: Bot Ops](https://img.shields.io/badge/Pillar%203-Live%20Execution%20%26%20Monitor-cyan.svg)](references/bot_operations.md)
 [![Chart Copilot](https://img.shields.io/badge/Visual-AI%20Chart%20Copilot-indigo.svg)](references/chart_copilot_protocol.md)
-[![Bot Operations](https://img.shields.io/badge/Bot-Live%20Supervision-cyan.svg)](references/bot_operations.md)
 [![Telemetry API](https://img.shields.io/badge/Telemetry-JSON%20API-sky.svg)](references/telemetry_api.md)
 
-> **Empower autonomous AI agents to discover market anomalies, engineer battle-tested strategies, and deploy reliable trading bots—100% on CPU.**
+> **Turn any AI coding agent into a systematic quant researcher that learns your trading profile, understands real multi-horizon market behavior, battle-tests every idea through 8 institutional stress gates, and executes safely—100% on CPU.**
 
 > [!CAUTION]
 > This project is in an early stage and is provided for **educational and research purposes only**. Nothing herein constitutes financial or investment advice. Participating in financial markets carries substantial risk of loss—never trade or risk more capital than you are willing to lose.
@@ -17,70 +16,61 @@
 
 ## 🎯 What is nujinSkills?
 
-**nujinSkills** is an open-source, agent-agnostic **AI Quant Skill and Systematic Execution Framework**. It transforms an AI coding agent (in Antigravity, Claude Code, Cursor, or Windsurf) into an autonomous quantitative researcher and systematic trading engineer.
+**nujinSkills** is an open-source, agent-agnostic **AI Quant Skill and Systematic Trading Framework**. It transforms an AI coding agent (in Antigravity, Claude Code, Cursor, Codex, or Windsurf) into a compounding quantitative research and execution partner.
 
-Instead of forcing canned templates or falling into naive retail indicator traps, `nujinSkills` empowers the agent to **research any market empirically, engineer creative institutional strategies, and falsify them rigorously—100% on CPU**:
+> [!IMPORTANT]
+> **Most traders lose money not because markets are unbeatable, but because they lack an A–Z framework for building and battle-testing real edges. `nujinSkills` solves this.**
 
-1. **Autonomous In-Sample Market Research:** Profiles volatility, friction feasibility, return persistence/reversion, regime mix, and diurnal liquidity (`tools/validate_hypothesis.py --profile`), plus optional multi-scale mathematical anomaly scanning (`tools/scan_edge.py`) so the agent selects the highest-fit paradigm on its own.
-2. **4-Layer Institutional Strategy Craft:** Structures strategies around **Context → Location (Zone) → Confirmation → Structural Invalidation** with professional, orthogonal, volatility-normalized indicator discipline—zero predefined recipes or retail indicator traps.
-3. **Automated Zero-Lookahead & Sub-Era Pre-Validation:** Proves causal prefix-invariance, 5-slice chronological Sub-Era Invariance, actual friction clearance, and 4-layer diagnostics strictly In-Sample before touching Blind Out-of-Sample data.
-4. **Robust Risk & Target Geometry:** Anchors stops to objective structural invalidation and dynamic fractional equity risk (`risk_pct_1r`), validated on wide stability plateaus.
-5. **Adversarial 8-Gate Cynic Stress Testing:** Subjects every strategy to strict institutional stress tests (DSR, parameter plateaus, Monte Carlo MDD99, CPCV walk-forward, regime survival, friction, jitter, linearity, and unseen Blind OOS) with layer-aware + ML Trade Autopsy.
-6. **Live Paper Trading:** Deploys verified strategies in real-time market conditions via paper trading, allowing you to validate live execution, telemetry, and performance without risking any capital.
+Instead of blindly cycling through textbook indicator clichés ("try EMA cross → tweak → repeat") until a backtest looks green, `nujinSkills` is built on a clean **3-Pillar Systematic Architecture**:
 
----
-
-## 💎 Core Architectural Focus & Capabilities
-
-### 1. Autonomous Market Research & Mandate Adaptation
-You can specify an exact trading style, zone/structural thesis, or indicator domain—or leave the approach open. When unspecified, the agent profiles the market empirically on the In-Sample slice (`tools/validate_hypothesis.py --profile`, plus optional `tools/scan_edge.py`) and autonomously chooses the best paradigm:
-- **Algo Scalping (1m–5m):** Short holding horizons, strict friction clearance, tight drawdown ceiling.
-- **Prop-Firm Day Trading (5m–15m):** Intraday execution, strict drawdown containment ($\text{MDD}_{99} \le 2.0\%$) tailored to prop-firm rules.
-- **Swing Trading (1h–4h):** Multi-day holding horizons and structural invalidation stops.
-- **Investment / Position Plans (4h–1D):** Macro drift and dispersion-regime allocation.
-
-### 2. Core Research & Falsification Engine (Under the Hood)
-Beneath the conversational interface, the engine enforces institutional-grade rigor on every research run:
-1. **In-Sample Market Profiler & Optional 103-Coordinate Mathematical Basis Scanner:** Profiles volatility, friction-to-ATR feasibility, persistence/mean-reversion signature, regime mix, and diurnal liquidity—with an optional multi-scale mathematical basis & CPU ML conditional anomaly scanner (`tools/scan_edge.py`).
-2. **4-Layer Institutional Craft & Professional Indicator Discipline:** Empowers creative strategies built around **Context → Location (Zone) → Confirmation → Structural Invalidation** using `core.indicators` (201 TA-Lib indicators, causal MTF, cross-asset), `core.market_structure(..., causal=True)`, `core.feature_factory`, or custom causal math—without retail indicator traps or hardcoded templates.
-3. **Automated Zero-Lookahead & Sub-Era Pre-Validation (`tools/validate_hypothesis.py`):** Proves causal prefix-invariance, 5-slice chronological Sub-Era Invariance, actual friction clearance, and 4-layer diagnostics strictly on the 66.7% In-Sample slice before touching Blind OOS.
-4. **Adversarial 8-Gate Cynic Falsification & Layer-Aware Autopsy:** Stress-tests strategies across In-Sample and unseen Blind Out-of-Sample datasets. When any gate fails, In-Sample 4-layer + shallow-tree trade autopsy isolates the root cause—eliminating blind parameter brute-forcing.
-
-### 3. The 5 Inviolable Quantitative Invariants
-Regardless of user requirements or strategy style, the engine strictly enforces 5 mathematical laws:
-1. **Professional Causal Engineering (Zero Retail Traps):** Indicators and zones must be strictly causal, volatility-normalized, orthogonal, and empirically validated—never standalone lagging triggers or magic-number curve-fits.
-2. **Zero Lookahead, Sub-Era Invariance & 2/3 vs. 1/3 Blind OOS Isolation:** Research and pre-validation occur exclusively on the first 66.7% In-Sample segment. The final 33.3% Blind Out-of-Sample segment remains untouched until final audit.
-3. **Positive Net Expectancy ($\mathbb{E}[R] > 0$) on a Stability Plateau:**
-   $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0$$
-4. **Authentic Instrument Modeling:** Models the genuine execution realities of the traded instrument (Forex Spot, CFD, Equities, Futures, or Crypto Spot/Perp) including tick sizes, spreads, swap, and synthetic volume limitations.
-5. **Zero Hardcoded Capital & Zero Silent Fallbacks:** Position sizing scales dynamically with equity risk percentage (`risk_pct_1r`) and objective structural invalidation.
+1. **Pillar 1 — Understand Trader & Market, Formulate Edge (Universal & Generic):**
+   - **Know the Trader First (`.nujin/trader_profile.md`):** On first run, the agent interviews you to capture your financial goals, risk/drawdown limits, capital/broker constraints, preferred sessions, and holding style—so research focuses only on instruments and timeframes that actually fit you.
+   - **Understand the Market Across Horizons (`.nujin/market_journal.md`):** Studies candidate markets across **Months → Weeks → Recent Tape** (strictly on the In-Sample slice for testable rules) to find where clean structure and **repeatable multi-day setup conditions** genuinely occur—compounding market knowledge and evolving into a multi-market portfolio over time.
+   - **Generic Primitives & Trade-Management Leverage:** Any causal tool is welcome (price action, classic indicators, orderflow, MTF, custom math, or plugins). Pillar 1 emphasizes **setup quality + structural trade management** (invalidation geometry, payoff skew, dynamic stop ratcheting, time/session exits, friction clearance)—because trade management carries most of the realized edge.
+2. **Pillar 2 — Battle-Test & Falsify (The Institutional Crucible):**
+   - Chronologically locks the final **33.3%** of data as untouched **Blind Out-of-Sample**.
+   - Runs fused In-Sample pre-flight (**Zero Lookahead** prefix-invariance, **5-Slice Sub-Era Invariance**, **Friction Floor**) before touching Blind OOS, then enforces all **8 Canonical Cynic Gates** with automated In-Sample **Autopsy** on rejection.
+3. **Pillar 3 — Execute & Monitor (Paper-First & Safe Live Interlock):**
+   - Deploys approved strategies to **paper trading first** via `tools/bot_control.py`, requires an explicit `NUJIN_LIVE_TRADING=1` interlock for live execution, and enforces verbatim telemetry with zero silent fallbacks.
 
 ---
 
-## 🔄 The 5-Phase Systematic Alpha Pipeline
+## 🔄 The Universal 3-Pillar Pipeline
 
 ```
-[ Phase 1: Mandate & In-Sample Market Research ]
-  -> Profiles asset microstructure (`validate_hypothesis.py --profile` + optional `scan_edge.py`) to select paradigm.
+[ Pillar 1: Understand Trader & Market -> Formulate Edge (In-Sample Only: First 66.7% of Bars) ]
+  0. Load `.nujin/trader_profile.md` (or interview user on first run) & read `.nujin/market_journal.md`.
+  1. Select best-fitting instruments & timeframes for the user's profile; sync history (`tools/sync_market_data.py`).
+  2. Study multi-horizon market behavior (Months -> Weeks -> Recent Tape) & profile physics In-Sample (`tools/validate_hypothesis.py --profile`).
+  3. Distill repeatable multi-day setup conditions + structural trade management in `strategies/<Name>.py`.
 
-[ Phase 2: Authentic Ingestion & Blind Out-of-Sample Isolation ]
-  -> Pulls authentic market history; chronologically locks the final 33.3% as unseen Blind OOS.
+[ Pillar 2: Stress-Test & Falsify (Fused IS Pre-Flight -> Blind 33.3% OOS -> Auto-Autopsy) ]
+  4. Run `tools/run_backtest_audit.py --strategy <Name>.py --days <DAYS>`.
+     - Auto-runs IS pre-flight first (aborts before Blind OOS if lookahead or friction fails).
+     - Evaluates IS + unseen Blind OOS across all 8 Cynic Gates.
+     - On `REJECTED`, auto-runs IS-only `autopsy_strategy.py` -> refine & log lessons to `.nujin/market_journal.md`.
+  5. Build & verify multi-market diversification: `tools/evaluate_portfolio.py --strategies S1.py S2.py`.
 
-[ Phase 3: Creative 4-Layer Strategy Synthesis ]
-  -> Engineers Context -> Location (Zone) -> Confirmation -> Structural Invalidation with causal math/indicators.
-
-[ Phase 4: In-Sample Hypothesis Pre-Validation (`tools/validate_hypothesis.py`) ]
-  -> Verifies Zero Lookahead (prefix-invariance), Sub-Era Invariance, Friction Floor, and 4-Layer diagnostics.
-
-[ Phase 5: Adversarial 8-Gate Cynic Audit & Layer-Aware Autopsy ]
-  -> Evaluates In-Sample and Blind OOS against all 8 gates, iterating autonomously until compliant.
+[ Pillar 3: Execute & Monitor ]
+  6. Register & hot-deploy to paper first -> promote with `NUJIN_LIVE_TRADING=1` -> supervise live telemetry.
 ```
+
+---
+
+## 💎 Core Principles & Invariants
+
+1. **Universal & Plugin-Extensible:** Pillar 1 stays completely agnostic across asset classes, timeframes, and signal styles (price action, 201 TA-Lib indicators in `core.indicators`, causal swings in `core.market_structure`, 103-coordinate basis in `core.feature_factory`, or external plugins).
+2. **Trade Management First:** Clean invalidation (`stop_loss`), optional bar-by-bar causal stop ratcheting (`dynamic_stop_loss = True`), time/EOD stops (`max_hold_bars`, `close_eod`), and fractional equity sizing (`risk_pct_1r`)—with zero hardcoded account balances or fixed lot sizes.
+3. **Strict Causality & Blind OOS Isolation:** Research and pre-validation occur exclusively on the first **66.7%** In-Sample slice. The final **33.3%** Blind OOS remains untouched until final audit.
+4. **Positive Net Expectancy ($\mathbb{E}[R] > 0$) After Realistic Friction:**
+   $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0, \qquad \text{Friction} \le 10\% \times |\text{Entry} - \text{Stop Loss}|$$
+5. **Zero Silent Fallbacks & Verbatim Audit Transparency:** Missing/degraded data fails loudly, and every audit prints the full verbatim 8-Gate Cynic matrix and overall verdict.
 
 ---
 
 ## 🛡️ The 8 Institutional Cynic Stress Gates
 
-Before any strategy is approved for deployment, it must survive the full adversarial falsification suite:
+Before any strategy is approved for deployment, it must survive the full adversarial falsification suite ([`references/cynic_audit.md`](references/cynic_audit.md)):
 
 | Gate | Name | Pass Condition | Institutional Purpose |
 | :--- | :--- | :--- | :--- |
@@ -97,7 +87,7 @@ Before any strategy is approved for deployment, it must survive the full adversa
 
 ## 🚀 How to Use nujinSkills
 
-You do not need to run any scripts or know any quantitative commands yourself. The AI agent knows the entire framework through [`SKILL.md`](SKILL.md) and executes every step autonomously from A to Z.
+You do not need to run any scripts or memorize CLI commands yourself. The AI agent knows the entire framework through [`SKILL.md`](SKILL.md) and executes every step autonomously from A to Z.
 
 ### 1. Install the Skill (Standardized)
 
@@ -111,7 +101,7 @@ npx skills add nujinAI/nujinSkills
 clawhub install nujinskills
 ```
 
-> **First-Run Setup:** On your first prompt, your AI agent will automatically create `.venv` and install `requirements.txt` (or ask once for permission to run it). No manual Python setup is required.
+> **First-Run Setup:** On your first prompt, your AI agent will automatically create `.venv` and install `requirements.txt` (or ask once for permission to run it), then run a brief onboarding interview to create your gitignored `.nujin/trader_profile.md`.
 
 <details>
 <summary>Alternative: Manual Clone (Secondary)</summary>
@@ -123,33 +113,22 @@ Then open the cloned folder in your AI coding environment (Antigravity, Claude C
 
 </details>
 
-### 2. Tell the AI What You Need
-Simply describe your objective in plain language—the AI handles the research, mathematical anomaly discovery, strategy construction, 8-Gate stress testing, deployment, and live monitoring automatically:
+### 2. Start Researching in Plain Language
+Once your profile is set, simply talk to the agent—it studies the best-fitting markets across horizons, builds repeatable systematic strategies, stress-tests them through all 8 gates, and grows your portfolio over time:
 
+- **Guided Onboarding & Market Discovery:**
+  > *"Let's set up my trader profile and find which instruments and timeframes fit my goals best right now."*
 - **Prop-Firm Day Trading:**
-  > *"I need a day trading strategy on Gold (XAUUSD) for my \$10,000 prop-firm account with a strict 3% max drawdown limit."*
-- **Algo Scalping:**
-  > *"Build me a fast algorithmic scalping strategy for BTCUSDT that clears exchange fees and slippage."*
-- **Swing Trading:**
-  > *"I want a multi-day swing trading strategy on EURUSD or Nasdaq with low trade frequency and smooth equity growth."*
-- **Investment Plan:**
-  > *"Create a long-horizon systematic investment strategy with strict downside protection across bull and bear regimes."*
+  > *"Study Gold (XAUUSD) across recent months and weeks and build a systematic intraday strategy that respects a strict 3% max drawdown limit."*
+- **Crypto Systematic Trading:**
+  > *"Profile BTCUSDT across timeframes, find where clean multi-day setup conditions repeat after fees and slippage, and battle-test it."*
+- **Multi-Market Portfolio:**
+  > *"Evaluate my approved strategies together as a portfolio and identify an uncorrelated market or regime to add next."*
 
-### 4. Optional: Run in the Background & on System Startup
+### 3. Optional: Run in the Background & on System Startup
 > [!TIP]
 > If you want to let the engine run continuously in the background—and even automatically start up whenever your device reboots—simply tell your AI agent:
 > *"Set up nujinSkills to run in the background and start automatically on system reboot."*
-
----
-
-## ⚠️ Data Limitations & Single Source of Truth
-
-Out of the box, this engine runs **paper trading only** (no live order execution) and uses **`tradingview_websocket`** (`TradingViewWebSocket`) for **free, API-keyless** market data across Equities, FX, Futures, and Crypto. While this enables zero-config research and paper trading, users must be aware of the following limitations:
-
-- **Shallow Intraday History:** Unauthenticated TradingView WebSocket feeds are capped on historical bar depth (e.g., ~30 days on `5m` timeframes), which limits long-horizon intraday strategy discovery and out-of-sample validation.
-- **Paper Trading Only by Default:** `tradingview_websocket` is a market-data-only feed. Live order routing is not enabled out of the box—you must integrate your own broker/exchange API to execute real trades.
-- **Broker Integration & Single Source of Truth:** Once a broker is integrated (e.g., Alpaca, OANDA, Interactive Brokers, or Binance/Bybit for Crypto), its feed can be used directly by the system for both backtesting and live execution to guarantee 1:1 parity.
-- **Prop-Firm CFD Caveat:** Prop-firm CFD feeds are often synthetic or broker-specific and do not reflect true underlying market structure. When trading prop firms, **always discover and validate your mathematical edge on real exchange/institutional data (e.g., TradingView)**, and use the prop-firm broker strictly for **order execution**.
 
 ---
 
@@ -171,6 +150,6 @@ Every contributor whose pull request is merged is credited below:
 
 `nujinSkills` is **free and open source**.
 
-Wealth should be a right, not a privilege. In an AI era where traditional labor is disappearing and a K-shaped economy widens the divide, financial markets should not remain gated behind institutional walls.
+In an AI era where traditional labor is disappearing and a K-shaped economy widens the divide, financial markets should be accessible to everyone.
 
 This is a project for the people—built to make the markets accessible to everyone through a complete, standardized framework. Retail participants do not lose money because markets are unnavigable; they lose because they lack access to a disciplined, standardized process. `nujinSkills` exists to put that process in everyone's hands.
