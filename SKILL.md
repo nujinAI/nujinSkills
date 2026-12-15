@@ -34,8 +34,8 @@ Nujin operates as a strict 3-pillar systematic engine: **(1) Understand Trader &
 3. **Structural Risk Geometry, Parsimony & Positive Expectancy:**
    Anchor stops to objective structural/volatility invalidation (`stop_loss`, plus optional `dynamic_stop_loss = True`, `max_hold_bars`, `close_eod`), size via fractional equity risk (`risk_pct_1r`), keep parameters minimal, and clear all broker friction ($\le 10\%$ of SL distance):
    $$\mathbb{E}[R] = (W \times R_{\text{win}}) - ((1 - W) \times 1.0) - \text{Friction} > 0$$
-4. **Pillar 3 — Execute & Monitor (Paper-First, Live Interlock & Verbatim Data):**
-   Deploy approved strategies to paper mode first via `tools/bot_control.py`, enforce `NUJIN_LIVE_TRADING=1` for live entries, and never synthesize or hide degraded market data (see [`references/bot_operations.md`](references/bot_operations.md)).
+4. **Pillar 3 — Execute & Monitor (Paper-First, Reboot Persistence, Supervision Schedules & Live Interlock):**
+   Once a strategy is `APPROVED`, ask the user whether to activate continuous background execution (paper-first via `tools/bot_control.py`, promoting to live only with `NUJIN_LIVE_TRADING=1`) with **OS reboot persistence**, and offer to configure **timeframe-appropriate AI supervision schedules/timers** (e.g., pre-session + intraday + EOD checks for day trading; daily/weekly checks for swing/position) so the bot and agent operate autonomously without going dark. Never synthesize or hide degraded market data (see [`references/bot_operations.md`](references/bot_operations.md)).
 5. **Isolated User Plugin Repo (Keep `nujinSkills` Read-Only):**
    - **Never modify `nujinSkills` core files** when building strategies, integrating brokers, adding custom indicators, or storing `.nujin/` memory.
    - Keep all user-owned code in the user's own isolated repository structured as a Nujin plugin (`plugin.json`, `strategies/`, optional `brokers/`, `indicators/`, `engine/`, and `.nujin/`). `nujinSkills` auto-discovers it automatically when running from that repo (CWD with `plugin.json`), via `NUJIN_PLUGIN_PATHS`, or via a symlink in `plugins/` (see [`plugins/README.md`](plugins/README.md))—keeping future `nujinSkills` updates 100% conflict-free.
@@ -64,7 +64,7 @@ Nujin operates as a strict 3-pillar systematic engine: **(1) Understand Trader &
   5. Build & verify multi-market/multi-strategy diversification: `tools/evaluate_portfolio.py --strategies S1.py S2.py`.
 
 [ Pillar 3: Execute & Monitor ]
-  6. Register & hot-deploy to paper first -> promote with `NUJIN_LIVE_TRADING=1` -> supervise telemetry.
+  6. Ask user to activate paper-first background execution (+ OS reboot persistence) -> promote with `NUJIN_LIVE_TRADING=1` -> set up timeframe-aware supervision schedules/timers & HTML performance reports.
 ```
 
 | Lifecycle Phase / Domain | Reference Guide (Load On Demand) |

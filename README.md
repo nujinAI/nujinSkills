@@ -30,8 +30,8 @@ Instead of blindly cycling through textbook indicator clichés ("try EMA cross �
 2. **Pillar 2 — Battle-Test & Falsify (The Institutional Crucible):**
    - Chronologically locks the final **33.3%** of data as untouched **Blind Out-of-Sample**.
    - Runs fused In-Sample pre-flight (**Zero Lookahead** prefix-invariance, **5-Slice Sub-Era Invariance**, **Friction Floor**) before touching Blind OOS, then enforces all **8 Canonical Cynic Gates** with automated In-Sample **Autopsy** on rejection.
-3. **Pillar 3 — Execute & Monitor (Paper-First & Safe Live Interlock):**
-   - Deploys approved strategies to **paper trading first** via `tools/bot_control.py`, requires an explicit `NUJIN_LIVE_TRADING=1` interlock for live execution, and enforces verbatim telemetry with zero silent fallbacks.
+3. **Pillar 3 — Execute & Monitor (Always-On Bot, Supervision Schedules & Safe Live Interlock):**
+   - Deploys approved strategies to **paper trading first** via `tools/bot_control.py`, offers **background execution + OS reboot persistence** so the bot survives restarts, sets up **timeframe-aware AI supervision schedules/timers** (e.g., pre-session, intraday, and EOD check-ins for day trading; daily/weekly for swing), requires an explicit `NUJIN_LIVE_TRADING=1` interlock for live execution, and enforces verbatim telemetry with zero silent fallbacks.
 
 ---
 

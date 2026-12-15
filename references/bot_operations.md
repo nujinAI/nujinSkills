@@ -102,6 +102,28 @@ nujinSkills/.venv/bin/python3 tools/telegram_broadcast.py broadcast --type updat
 
 ---
 
+## ⏱️ 5. Autonomous Background Execution, Reboot Persistence & Agent Supervision Schedules
+
+A strategy that passes Pillar 2 (`APPROVED`) does nothing if the bot stops when the terminal closes or the device reboots—and live strategies degrade silently if nobody checks them. At the end of Pillar 2 / start of Pillar 3, **always ask the user** before activating two layers of autonomy:
+
+### 5.1 Background Bot Service & Reboot Persistence (Ask User First)
+Once a strategy is `APPROVED`, explicitly ask the user whether they want to:
+1. **Activate continuous background execution** (paper-first, or live once armed with `NUJIN_LIVE_TRADING=1`).
+2. **Enable OS boot persistence** so the trading bot automatically starts after a device restart (e.g., `systemd` service on Linux, `launchd` LaunchAgent on macOS, or Task Scheduler on Windows). Never install OS services silently without user approval.
+
+### 5.2 Strategy-Aware AI Agent Schedules & Timers (Agent-Agnostic)
+While the Python bot executes deterministic bar-by-bar entries and exits, the AI agent should **offer to set up recurring supervision schedules / timers** (using whatever native scheduling capability the host agent provides—e.g., agent schedules, cron triggers, or timers) tailored to the strategy's timeframe and trading style:
+
+| Strategy Style / Timeframe | Recommended Agent Supervision Cadence | What the Agent Checks |
+|---|---|---|
+| **Intraday / Day Trading (`1m`–`15m`)** | **Pre-session daily check-in** + **intraday timers every 1–4h** during active session + **end-of-day wrap-up** | Bot process liveness, `data_degraded == False`, daily market/regime readiness, open positions & drawdown headroom, slippage/friction, EOD HTML report + `.nujin/market_journal.md` update. |
+| **Swing Trading (`1h`–`4h`)** | **Daily check-in (1–2×/day)** at key HTF closes + **weekly review** | Bot liveness, open trades, HTF regime shifts, weekly HTML performance & edge-decay report. |
+| **Position / Multi-Day (`4h`–`1D`)** | **Weekly health & regime check** + **monthly review** | Service uptime, macro/regime drift, monthly portfolio & edge-decay HTML report. |
+
+Always confirm the cadence with the user before creating schedules, and state clearly what each scheduled check inspects and reports.
+
+---
+
 ## 🛡️ Data Integrity Guarantees
 
 Live market data must never be synthesised. The unified market data feed (`server/providers/tradingview_provider.py` / `ProviderRegistry`)
